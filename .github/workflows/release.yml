@@ -1,5 +1,8 @@
 name: Sign and publish Menubar Extension
 on:
+  push:
+    branches: [main]
+    paths: [VERSION, RELEASE_NOTES.md]
   workflow_dispatch:
     inputs:
       tag:
@@ -16,11 +19,16 @@ concurrency:
 
 jobs:
   release:
-    if: github.repository == 'iamdevlinph/menubar-extension' && github.ref == 'refs/heads/main' && !github.event.repository.private
+    if: >-
+      github.repository == 'iamdevlinph/menubar-extension' &&
+      github.ref == 'refs/heads/main' && !github.event.repository.private &&
+      (github.event_name == 'workflow_dispatch' ||
+       (github.event_name == 'push' && startsWith(github.event.head_commit.message, 'Release v')))
     runs-on: macos-26-intel
     environment: macos-release
     timeout-minutes: 300
     permissions:
+      actions: read
       contents: write
     env:
       SPARKLE_PUBLIC_KEY: ${{ vars.SPARKLE_PUBLIC_KEY }}
@@ -45,11 +53,19 @@ jobs:
             exit 1
           }
           version=$(cat VERSION)
-          [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "$TAG" == "v$version" ]]
+          [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            [[ "$(git log -1 --format=%B)" == "Release v$version" ]]
+            changed=$(git diff --name-only HEAD^ HEAD -- VERSION RELEASE_NOTES.md)
+            [[ -n "$changed" ]]
+            TAG="v$version"
+            echo "TAG=$TAG" >> "$GITHUB_ENV"
+          fi
+          [[ "$TAG" == "v$version" ]]
           test -s RELEASE_NOTES.md
           test "$(gh api "repos/$GITHUB_REPOSITORY" --jq .visibility)" = public
-          if git show-ref --verify --quiet "refs/tags/$TAG"; then
-            echo "::error::This tag already exists."
+          if git show-ref --verify --quiet "refs/tags/$TAG" || gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "::error::This tag or release already exists."
             exit 1
           fi
           echo "VERSION=$version" >> "$GITHUB_ENV"
@@ -57,6 +73,23 @@ jobs:
         run: |
           swift test
           bash scripts/package.sh
+      - name: Require successful verification of this release commit
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          endpoint="repos/$GITHUB_REPOSITORY/actions/workflows/verify.yml/runs?branch=main&event=push&head_sha=$GITHUB_SHA"
+          for attempt in {1..120}; do
+            result=$(gh api "$endpoint" --jq '.workflow_runs[0].conclusion // "pending"')
+            case "$result" in
+              success) exit 0 ;;
+              pending) sleep 10 ;;
+              *) echo "::error::Verification ended with $result."; exit 1 ;;
+            esac
+          done
+          echo "::error::Timed out waiting for verification."
+          exit 1
       - name: Developer ID, notarization and Gatekeeper
         env:
           APPLE_CERTIFICATE_BASE64: ${{ secrets.APPLE_CERTIFICATE_BASE64 }}
