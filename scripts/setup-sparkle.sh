@@ -1,6 +1,8 @@
 #!/bin/bash
 # Run once on the maintainer's Mac. Never print the private key or pass it as an argument.
 set +x
+unset GH_DEBUG
+export GH_HOST=github.com GH_PAGER=cat
 set -euo pipefail
 umask 077
 repo=iamdevlinph/menubar-extension
@@ -10,7 +12,7 @@ account=ph.devlin.MenubarExtension
 existing=$(gh variable list --repo "$repo" --env macos-release --json name,value --jq '.[] | select(.name == "SPARKLE_PUBLIC_KEY") | .value')
 names=$(gh secret list --repo "$repo" --env macos-release --json name --jq '.[].name')
 if grep -Fxq SPARKLE_PRIVATE_KEY <<< "$names"; then
-    [[ -n "$existing" ]] || { echo "Existing secret has no public key. Check repository settings." >&2; exit 1; }
+    [[ "$existing" =~ ^[A-Za-z0-9+/]{43}=$ ]] || { echo "Existing secret has no valid public key. Check repository settings." >&2; exit 1; }
     echo "Sparkle is already configured. No keys changed."
     exit 0
 fi
@@ -38,4 +40,4 @@ if [[ -z "$existing" ]]; then
     gh variable set SPARKLE_PUBLIC_KEY --repo "$repo" --env macos-release --body "$public"
 fi
 gh secret set SPARKLE_PRIVATE_KEY --repo "$repo" --env macos-release < "$tmp/key"
-echo "Sparkle is configured. Keep an encrypted backup of the MenubarExtension signing key in your login Keychain."
+echo "Sparkle is configured. Keep an encrypted backup of the Menubar Extension signing key in your login Keychain."

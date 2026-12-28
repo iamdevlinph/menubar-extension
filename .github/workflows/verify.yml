@@ -2,7 +2,7 @@ name: Verify Menubar Extension
 on:
   push:
     branches: [main, 'build/**']
-    paths: ['**.swift', 'VERSION', 'Resources/**', 'scripts/**', '.github/workflows/verify.yml']
+    paths: ['**.swift', 'VERSION', 'RELEASE_NOTES.md', 'Resources/**', 'scripts/**', '.github/workflows/**']
   workflow_dispatch:
 permissions:
   contents: read
@@ -17,7 +17,25 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
+      - name: Verify local signing setup with a temporary identity and mock GitHub
+        run: bash scripts/test-setup.sh
       - name: Build and test on macOS
         run: swift test
-      - name: Check the universal app, disk image and archive without release credentials
-        run: bash scripts/package.sh
+      - name: Check both packages and sign a test feed with a disposable key
+        run: |
+          set +x
+          set -euo pipefail
+          # The verification job has no release environment or release secrets.
+          # Neither these keys nor these test packages leave the runner.
+          pair=$(swift -e '
+            import Foundation
+            import CryptoKit
+            let key = Curve25519.Signing.PrivateKey()
+            print(key.publicKey.rawRepresentation.base64EncodedString())
+            print(key.rawRepresentation.base64EncodedString())
+          ')
+          export SPARKLE_PUBLIC_KEY="$(head -1 <<< "$pair")"
+          bash scripts/package.sh
+          framework=$(find "$PWD/.build/artifacts" -name Sparkle.xcframework -type d)
+          export SPARKLE_BIN="$(dirname "$framework")/bin"
+          SPARKLE_PRIVATE_KEY="$(tail -1 <<< "$pair")" bash scripts/sign-updates.sh

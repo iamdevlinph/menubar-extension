@@ -1,12 +1,16 @@
 # Releasing Menubar Extension
 
-These steps apply to a future public release. The interactive product preview is independent of releases.
+The interactive product preview is independent of GitHub releases.
 
 ## One-time configuration
 
-- Use a protected GitHub Actions environment named `macos-release` with deployment restricted to `main`. Configure the five Apple environment secrets used by the other Mac apps. They are `APPLE_CERTIFICATE_BASE64` (a base64-encoded Developer ID Application identity exported as a .p12), `APPLE_CERTIFICATE_PASSWORD`, `APPLE_TEAM_ID`, `APPLE_ID` and `APPLE_APP_SPECIFIC_PASSWORD`.
-- On the maintainer’s Mac, sign in to GitHub CLI with access to manage this repository’s environment. Run `bash scripts/setup-sparkle.sh` from this repository. It uses the app-specific Keychain account `ph.devlin.MenubarExtension`, sets the environment variable `SPARKLE_PUBLIC_KEY` and uploads the environment secret `SPARKLE_PRIVATE_KEY`. Back up the signing key securely. Existing installations depend on the original signing key.
-- Keep certificates, key material, passwords and local configuration out of commits, issues and logs.
+1. On the maintainer’s Mac, sign in to GitHub CLI with `gh auth login --hostname github.com` as the repository owner. Use a clean checkout of the reviewed main branch.
+2. Have your Developer ID Application identity exported as a password-protected .p12 file, its export password and your Apple Account email ready. At [account.apple.com](https://account.apple.com/), go to **Sign-In and Security → App-Specific Passwords** and generate a password for Menubar Extension. Keep your regular account password out of this process.
+3. Run `bash scripts/setup-release.sh`. Select the .p12 in the file picker. Type the export password, email and Apple app-specific password at the hidden prompts. The script checks the export and detects the Team ID. On first use, approve the local Keychain prompt for Sparkle if asked.
+4. The helper creates the `macos-release` environment if missing, limits deployments to `main` and checks that existing rules allow only that branch. It uploads five Apple environment secrets via GitHub CLI. They are `APPLE_CERTIFICATE_BASE64`, `APPLE_CERTIFICATE_PASSWORD`, `APPLE_TEAM_ID`, `APPLE_ID` and `APPLE_APP_SPECIFIC_PASSWORD`. To replace a partial or outdated Apple configuration, use `bash scripts/setup-release.sh --replace-apple`.
+5. Sparkle uses the app-specific Keychain account `ph.devlin.MenubarExtension`, environment variable `SPARKLE_PUBLIC_KEY` and environment secret `SPARKLE_PRIVATE_KEY`. Back up the key securely. Existing installations depend on the original key. Repeating setup preserves a complete configuration. No release starts during setup.
+
+Keep credentials out of chat, commits, issues and logs. The helper checks the presence of the settings. The release workflow validates the real credentials with Apple and verifies the signed update files before publication.
 
 ## Preflight on a Mac
 
@@ -19,6 +23,6 @@ These steps apply to a future public release. The interactive product preview is
 ## Publish a version
 
 1. Update `VERSION` with a new three-part version and review `RELEASE_NOTES.md`. Verify the main branch and its macOS checks.
-2. After the repository is public and a release is intended, run **Sign and publish Menubar Extension** from Actions on `main`. Enter the exact matching tag, for example `v0.1.0`. The workflow only runs on explicit dispatch. It refuses an existing release tag.
+2. When ready to publish, run **Sign and publish Menubar Extension** from Actions on `main`. Enter the exact matching tag, for example `v1.0.0`. The workflow only runs on explicit dispatch. It refuses an existing release tag. The equivalent Terminal command is `gh workflow run release.yml --repo iamdevlinph/menubar-extension --ref main -f tag=v1.0.0`.
 3. The job builds universal packages, signs the app and its nested Sparkle components, notarizes and staples the app and DMG, verifies Gatekeeper, and signs and verifies the ZIP and feed. It compares the uploaded draft assets with the local files before publishing.
 4. Verify the public DMG, ZIP and `appcast.xml` and install the DMG on a clean Mac. For later versions, check updating from the previous signed version. If publishing stops at a draft, inspect the draft and the logs before retrying. Keep a published tag immutable.
