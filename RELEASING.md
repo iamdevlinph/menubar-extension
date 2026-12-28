@@ -16,7 +16,7 @@ Keep credentials out of chat, commits, issues and logs. The helper checks the pr
 
 1. Run `swift test` and `bash scripts/package.sh`. Copy the app from the resulting disk image to Applications.
 2. Confirm onboarding, denial and approval of Accessibility. Check that neither missing permission nor quitting leaves original items hidden.
-3. With several third-party menu bar apps open, move a test item in each direction. Check Command-drag fallback and recovery through **Reveal Originals**. Try a full menu bar, an external display and a display with a notch.
+3. With several third-party menu bar apps open, hold Option and pull a highlighted icon down with the tray closed. Test cancelling by releasing Option first. Verify the original after the move, the shortcut badge for unverified moves, dragging back to the menu bar, and switching Option-drag off. Check Command-drag and recovery through **Reveal Originals**. Try a full menu bar, an external display and a display with a notch. Test **Restore Controls** and **Show Tray** after reopening from Applications.
 4. Open and dismiss the tray with the arrow and shortcut. Drag across rows, enable names, restart one of the apps and relaunch Menubar Extension. Verify that the order survives and that each tile invokes the intended menu. Test a conflicting shortcut, cancellation and reset.
 5. Switch on **Start at login** in Settings. Approve in Login Items if prompted. Sign out and back in. Confirm the app starts without a settings window. Disable the switch and confirm it no longer starts automatically.
 

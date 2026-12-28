@@ -40,6 +40,13 @@ struct Badge: View {
             }
         }
         .frame(width: side, height: side)
+        .overlay(alignment: .bottomLeading) {
+            if bar.layout.isShortcut(item.id) {
+                Image(systemName: "link.circle.fill")
+                    .symbolRenderingMode(.palette).foregroundStyle(.white, .blue)
+                    .font(.system(size: 15)).offset(x: -2, y: 2)
+            }
+        }
         .overlay(alignment: .bottomTrailing) {
             if !item.available {
                 Image(systemName: "exclamationmark.circle.fill")
@@ -59,9 +66,13 @@ struct RowView: View {
         VStack(spacing: 8) {
             if bar.row.isEmpty {
                 VStack(spacing: 9) {
-                    Text(bar.scanning ? "Looking for icons…" : "No hidden icons").font(.headline)
+                    Text(bar.scanning ? "Looking for icons…" : "Your tray is empty").font(.headline)
+                    if bar.optionDragEnabled {
+                        Text("Hold ⌥ Option and drag a menu bar icon down here.")
+                            .font(.caption).multilineTextAlignment(.center)
+                    }
                     Button("Arrange Icons…") { bar.arrange() }
-                }.frame(width: 196, height: 78)
+                }.frame(width: 214, height: 98)
             } else {
                 IconBoard(bar: bar, editing: false)
             }
@@ -134,9 +145,9 @@ struct IconBoard: View {
             }
         } else if wasHidden {
             let mouse = NSEvent.mouseLocation
-            if NSScreen.screens.contains(where: {
-                $0.frame.contains(mouse) && mouse.y >= $0.frame.maxY - NSStatusBar.system.thickness
-            }) { bar.transfer(item, hidden: false) }
+            if NSScreen.screens.contains(where: { MenuBarRegion($0).strip.contains(mouse) }) {
+                bar.transfer(item, hidden: false)
+            }
         }
     }
 
@@ -150,7 +161,12 @@ struct IconBoard: View {
         Button("Open Context Menu") { bar.open(item, contextMenu: true) }
         Divider()
         if let i = bar.row.firstIndex(where: { $0.id == item.id }) {
-            Button("Show in Menu Bar") { bar.transfer(item, hidden: false) }
+            if bar.layout.isShortcut(item.id) {
+                Button("Try Hiding Original") { bar.transfer(item, hidden: true, retry: true) }
+                Button("Remove Shortcut") { bar.transfer(item, hidden: false) }
+            } else {
+                Button("Show in Menu Bar") { bar.transfer(item, hidden: false) }
+            }
             Button("Move Earlier") { bar.move(item, to: i - 1) }.disabled(i == 0)
             Button("Move Later") { bar.move(item, to: i + 1) }.disabled(i + 1 == bar.row.count)
         } else {
@@ -164,7 +180,8 @@ struct IconBoard: View {
         let target = drag.flatMap { destination($0.pointer) }
         let mark = target?.tray == hidden && target?.index == index && drag?.item.id != item.id
         let earlier = drag.flatMap { d in bar.row.firstIndex { $0.id == d.item.id } } ?? index
-        let help = [item.title, item.detail, item.available ? "" : "Temporarily unavailable. Click to retry."]
+        let help = [item.title, item.detail, bar.layout.isShortcut(item.id) ? "Shortcut · Original may still be visible" : "",
+                    item.available ? "" : "Temporarily unavailable. Click to retry."]
             .filter { !$0.isEmpty }.joined(separator: " · ")
         return VStack(spacing: 4) {
             Badge(item: item, bar: bar)
@@ -211,8 +228,12 @@ struct IconBoard: View {
         VStack(alignment: .leading, spacing: 6) {
             if editing {
                 HStack {
-                    Text(hidden ? "Extension tray" : "Visible in menu bar").font(.headline)
+                    Text(hidden ? "Extension tray" : "Menu bar").font(.headline)
                     Text(String(entries.count)).foregroundStyle(.secondary)
+                    if hidden && entries.contains(where: { bar.layout.isShortcut($0.id) }) {
+                        Label("Shortcut also in menu bar", systemImage: "link.circle.fill")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
                 }
             }
             Group {

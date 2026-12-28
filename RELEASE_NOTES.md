@@ -1,15 +1,11 @@
-**Menubar Extension 1.0.0** is the first public release for macOS 14 and later on Apple silicon and Intel.
+**Menubar Extension 1.0.1** makes the tray easier to reach on a crowded MacBook.
 
-- Click the menu bar arrow or press Control + Option + M to open a compact tray of hidden icons.
-- Drag across rows to set your own order. Open Layout to change which icons stay visible.
-- Turn on app names, customize the shortcut and choose whether to start at login.
-- Keep track of apps when artwork goes missing with an initial in place of a blank icon.
-- Right-click the arrow and open About to check for signed updates.
+- Hold **Option** over the menu bar. Drag a highlighted icon down until the prompt appears and release the mouse before Option. This works with the tray closed. Return to the menu bar or release Option first to cancel.
+- Drag an icon from the tray back up to the menu bar to restore it. Switch off Option-drag in Settings if you prefer to keep other apps’ Option-click behavior.
+- Open **Arrange Icons** to switch groups and reorder the tray. The window now refreshes when things change, without the repeating two-second scan.
+- If the arrow is missing, reopen Menubar Extension from Applications. Choose **Show Tray** or **Restore Controls**. Review the groups, then click **Done**. The bold divider appears only while the originals are visible.
+- When macOS can’t confirm that an original moved, a blue link badge marks a tray shortcut. Right-click it to retry or remove the shortcut. Some system items cannot be moved.
 
-**Getting started**
+**Updating from v1.0.0**
 
-Open the DMG, drag Menubar Extension into Applications and launch it from there. Quit any other menu bar organizer before setting up your layout. Allow Accessibility when prompted.
-
-In Layout, click an icon to move it between groups, then choose Done. Press Control + Option + M to check your tray.
-
-Some apps restrict menu bar moves or menu actions. If a move cannot be verified, hold Command and drag the original icon across the divider in the menu bar. Right-click the arrow and choose Reveal Originals to bring the icons back.
+Open Menubar Extension from Applications and choose **About → Check for Updates**. The default tray shortcut is **Control + Option + M**.
