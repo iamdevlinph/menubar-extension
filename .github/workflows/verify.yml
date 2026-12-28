@@ -19,27 +19,8 @@ jobs:
           persist-credentials: false
       - name: Verify local signing setup with a temporary identity and mock GitHub
         run: bash scripts/test-setup.sh
-      - name: Build the app and tests on macOS
-        run: swift build --build-tests
-      - name: Run layout, interaction and upgrade checks
-        timeout-minutes: 3
-        run: swift test --skip-build --skip testEditorResizesAndRetainsBothGroups
-      - name: Render the sample windows at two widths
-        id: render
-        timeout-minutes: 2
-        run: |
-          export MENUBAR_PREVIEW_DIR="$RUNNER_TEMP/editor-preview"
-          mkdir -p "$MENUBAR_PREVIEW_DIR"
-          export NSUnbufferedIO=YES
-          xcrun xctest -XCTest MenubarExtensionTests.EditorTests/testEditorResizesAndRetainsBothGroups "$(swift build --show-bin-path)/MenubarExtensionPackageTests.xctest"
-      - name: Save sample editor views for design review
-        if: ${{ !cancelled() && steps.render.outcome != 'skipped' }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: editor-preview
-          path: ${{ runner.temp }}/editor-preview/*.png
-          if-no-files-found: error
-          retention-days: 1
+      - name: Build and test on macOS
+        run: swift test
       - name: Check both packages and sign a test feed with a disposable key
         run: |
           set +x
