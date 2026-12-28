@@ -16,7 +16,7 @@ struct MenubarExtension {
     }
 }
 
-enum Pane { case layout, settings, about }
+enum Pane: String, CaseIterable { case layout = "Menu Bar Layout", settings = "Settings", about = "About" }
 
 let moveLog = Logger(subsystem: "ph.devlin.MenubarExtension", category: "Movement")
 

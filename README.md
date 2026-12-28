@@ -19,7 +19,7 @@ Open the `.dmg` from the release assets and drag **Menubar Extension** into Appl
 3. Hover to identify an item. Right-click an icon for move actions. When an icon has keyboard focus, Return switches rows and **Option + Left/Right** moves it one place.
 4. Click **Done** to hide the icons left of the chevron. Open the tray with the arrow or shortcut. Click or right-click an icon to send that click to the original. Hidden icons may briefly reappear during a move or while a menu is open. To edit again, choose **Menu Bar Layout** from the arrow’s right-click menu or reopen the app from Applications.
 
-Choose **More → Settings** to change, clear or reset the shortcut and turn on **Start at login**. If macOS requests approval, follow **Allow in Login Items**. Login launch runs in the menu bar.
+Select the **Settings** tab to change, clear or reset the shortcut and turn on **Start at login**. If macOS requests approval, follow **Allow in Login Items**. Login launch runs in the menu bar.
 
 Moves are checked against the positions reported by macOS. If a move fails, the editor explains what happened. To arrange originals manually, choose **Reveal Originals** from the chevron menu, then Command-drag the icons and choose **Hide Left Side**. Both rows and the dropdown follow the order in the menu bar. Only items on the hidden side belong in the tray.
 

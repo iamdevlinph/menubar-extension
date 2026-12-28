@@ -6,11 +6,11 @@ struct LayoutView: View {
 
     var body: some View {
         VStack(spacing: 14) {
-            if bar.pane != .layout {
-                Button { bar.arrange() } label: {
-                    Label("Menu Bar Layout", systemImage: "chevron.left")
-                }.frame(maxWidth: .infinity, alignment: .leading)
+            Picker("View", selection: Binding(get: { bar.pane }, set: { bar.select($0) })) {
+                ForEach(Pane.allCases, id: \.self) { pane in Text(pane.rawValue).tag(pane) }
             }
+            .labelsHidden().pickerStyle(.segmented).fixedSize()
+            .disabled(bar.moving)
             switch bar.pane {
             case .layout:
                 if bar.trusted {
@@ -81,9 +81,6 @@ private struct EditorPane: View {
                 Menu("More") {
                     Button("Restore Controls") { bar.restoreControls() }
                     Button("Keep Visible") { bar.keepVisible() }
-                    Divider()
-                    Button("Settings…") { bar.settings() }
-                    Button("About Menubar Extension") { bar.about() }
                     Divider()
                     Button("Quit Menubar Extension") { bar.quit() }
                 }.fixedSize()
