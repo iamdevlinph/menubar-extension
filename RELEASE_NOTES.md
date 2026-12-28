@@ -1,4 +1,5 @@
 - Keep selected menu bar items in a compact extension tray.
 - Drag icons to rearrange them, including between rows.
 - Open the tray with a customizable shortcut or the menu bar arrow.
+- Optionally start in the menu bar when you sign in.
 - Identify apps by their icon, name or initial, even when an item temporarily stops responding.
