@@ -54,7 +54,9 @@ final class LayoutTests: XCTestCase {
     func testDragAcrossRowsSurvivesSavingAndRescanning() throws {
         var layout = BarCore.Layout()
         layout.measure(apps, at: edge)
-        layout.move(icon(1).id, to: 6, among: apps)
+        var moved = apps
+        moved[1].center = CGPoint(x: 150, y: 12)
+        layout.rememberPositions(moved, at: edge)
         let expected = [0,2,3,4,5,6,1,7,8].map { icon($0) }
         XCTAssertEqual(layout.row(from: apps), expected)
         let data = try JSONEncoder().encode(layout)
@@ -62,7 +64,7 @@ final class LayoutTests: XCTestCase {
         var loaded = try JSONDecoder().decode(BarCore.Layout.self, from: data)
         loaded.measure(apps, at: edge)
         XCTAssertEqual(loaded.row(from: apps), expected)
-        loaded.move(icon(1).id, to: 1, among: apps)
+        loaded.rememberPositions(apps, at: edge)
         XCTAssertEqual(loaded.row(from: apps), Array(apps.prefix(9)))
     }
 
@@ -93,9 +95,12 @@ final class LayoutTests: XCTestCase {
     func testAbsentAppKeepsPositionAndVisibleItemsAreRemoved() {
         var layout = BarCore.Layout()
         layout.measure(apps, at: edge)
-        layout.move(icon(8).id, to: 1, among: apps)
-        let remaining = apps.filter { $0.id != icon(8).id }
-        layout.move(icon(7).id, to: 0, among: remaining)
+        var moved = apps
+        moved[8].center = CGPoint(x: 15, y: 12)
+        layout.rememberPositions(moved, at: edge)
+        moved[7].center = CGPoint(x: -10, y: 12)
+        layout.rememberPositions(Array(moved.prefix(8)), at: edge)
+        XCTAssertEqual(layout.row(from: apps).first?.id, icon(7).id)
         XCTAssertEqual(layout.row(from: apps)[1].id, icon(8).id)
         var restored = icon(8)
         restored.center = CGPoint(x: 300, y: 12)
@@ -103,8 +108,8 @@ final class LayoutTests: XCTestCase {
         XCTAssertFalse(layout.inRow(restored.id))
         XCTAssertFalse(layout.order.contains(restored.id))
         let old = layout
-        layout.move(icon(0).id, to: -1, among: apps)
-        layout.move(restored.id, to: 0, among: apps)
+        layout.rememberPositions([restored], at: edge)
+        layout.rememberPositions([], at: edge)
         XCTAssertEqual(layout, old)
     }
 

@@ -19,6 +19,7 @@ public struct Extra: Identifiable, Equatable, Sendable {
     public var owner: Owner
     public var title: String
     public var detail: String
+    public var statusIdentifier: String?
     public var center: CGPoint?
     public var available: Bool
 
@@ -106,22 +107,16 @@ public struct Layout: Codable, Equatable, Sendable {
     }
 
 
-    /// Leave a slot for each absent app. A relaunch restores that slot without
-    /// undoing any reordering the user did while the app was closed.
-    public mutating func move(_ id: String, to index: Int, among items: [Extra]) {
-        var ids = row(from: items).map(\.id)
-        guard let source = ids.firstIndex(of: id), ids.indices.contains(index) else { return }
+    /// Keep the native order while the spacer pushes the originals offscreen.
+    /// Preserve the slots of temporarily unavailable and quit items.
+    public mutating func rememberPositions(_ items: [Extra], at edge: Boundary) {
+        guard edge.safeToFold else { return }
+        let ids = items.filter { $0.available && hidden.contains($0.id) && edge.isLeft($0.center) == true }
+            .sorted { ($0.center?.x ?? 0) < ($1.center?.x ?? 0) }.map(\.id)
         let active = Set(ids)
-        ids.remove(at: source)
-        ids.insert(id, at: index)
         var next = ids.makeIterator()
-        let old = order
-        order = old.map { key in active.contains(key) ? (next.next() ?? key) : key }
+        order = order.map { active.contains($0) ? (next.next() ?? $0) : $0 }
         order.append(contentsOf: next)
-    }
-
-    public mutating func followMenuBar() {
-        order = []
     }
 
     /// An empty scan is not proof that a status item was removed. Keep its tile

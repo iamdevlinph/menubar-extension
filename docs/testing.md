@@ -14,3 +14,13 @@ MENUBAR_PREVIEW_DIR="$PWD/.build/preview" swift test --filter EditorTests/testEd
 ```
 
 The preview uses sample items. It cannot prove system permission behavior, movement of real menu extras or login launch.
+
+## Live menu bar regression
+
+On an unlocked Mac with Accessibility granted to the test host, run this separately from other UI automation. Leave the pointer and keyboard alone during the test.
+
+```sh
+MENUBAR_LIVE_TEST=1 swift test --filter LiveMenuBarTests
+```
+
+The test takes focus, creates disposable status items and uses real mouse events. It checks that dragging between editor rows moves the original across the chevron in both directions, then checks left and right clicks through the dropdown. A skipped test gives no coverage. Test folding and third-party menus separately using [the release checklist](../RELEASING.md).

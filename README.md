@@ -2,7 +2,7 @@
 
 <img src="Resources/AppIcon.png" width="96" height="96" align="right" alt="">
 
-Menubar Extension keeps extra Mac menu bar icons in a tray under a single arrow.
+Menubar Extension keeps extra Mac menu bar icons in a compact horizontal dropdown under one arrow.
 Click the arrow or press **Control + Option + M** to open or close it.
 Open **Menu Bar Layout** to arrange icons in two horizontal rows.
 
@@ -15,27 +15,33 @@ Open the `.dmg` from the release assets and drag **Menubar Extension** into Appl
 ## Set up your menu bar
 
 1. Quit other menu bar organizers before arranging icons. Open Menubar Extension from Applications and allow it under **System Settings → Privacy & Security → Accessibility**.
-2. Open **Menu Bar Layout**. Drag an icon between **Visible in Menu Bar** and **Extension Tray**. Drag left or right to reorder. Widen the window or scroll either row horizontally to see more items. Drop outside both rows to cancel.
+2. Open **Menu Bar Layout**. The editor follows menu bar changes without revealing the hidden group. Drag an icon between **Visible** and **Hidden**. Drag left or right to reorder. Widen the window or scroll either row horizontally to see more items. Drop outside both rows to cancel.
 3. Hover to identify an item. Right-click an icon for move actions. When an icon has keyboard focus, Return switches rows and **Option + Left/Right** moves it one place.
-4. Click **Done**. Open the tray with the arrow or shortcut. Click an icon to open its menu, or right-click for **Open Context Menu**. To edit again, choose **Menu Bar Layout** from the arrow’s right-click menu or reopen the app from Applications.
+4. Click **Done** to hide the icons left of the chevron. Open the tray with the arrow or shortcut. Click or right-click an icon to send that click to the original. Hidden icons may briefly reappear during a move or while a menu is open. To edit again, choose **Menu Bar Layout** from the arrow’s right-click menu or reopen the app from Applications.
 
-Settings lets you change, clear or reset the shortcut and turn on **Start at login**. If macOS requests approval, follow **Allow in Login Items**. Login launch runs in the menu bar.
+Choose **More → Settings** to change, clear or reset the shortcut and turn on **Start at login**. If macOS requests approval, follow **Allow in Login Items**. Login launch runs in the menu bar.
 
-Moves are checked against the positions reported by macOS. If a move fails, the editor explains what happened. You can also hold Command and drag the original in the Mac menu bar across the divider, then click Refresh. The tray remembers its own order. Older chain badges disappear when you upgrade. Only items on the hidden side belong in the tray.
+Moves are checked against the positions reported by macOS. If a move fails, the editor explains what happened. To arrange originals manually, choose **Reveal Originals** from the chevron menu, then Command-drag the icons and choose **Hide Left Side**. Both rows and the dropdown follow the order in the menu bar. Only items on the hidden side belong in the tray.
 
 ## Compatibility and recovery
 
-To show the actual menu bar artwork, enable **Settings → General → Use menu bar icons** and allow Screen Recording. When an icon cannot be captured, the app keeps its last good image for that running item or uses application artwork or an initial. A warning badge marks an item that temporarily stopped responding. Hover to see its name. Quit apps disappear until they launch again.
+To show the actual menu bar artwork, enable **Use menu bar icons** in Menu Bar Layout and allow Screen Recording. When an icon cannot be captured, the app keeps its last good image for that running item or uses a system symbol, application artwork or an initial. A warning badge marks an item that temporarily stopped responding. Hover to see its name. Quit apps disappear until they launch again.
 
 macOS owns the original icons. Menubar Extension expands a spacer to push the group to its left out of view. A few system items are fixed. Some utilities do not expose accessible items or menu actions, and their menus may need the original icon to be visible. A notch, multiple displays and menu bar auto-hide can affect placement. The web demo simulates these moves with sample icons.
 
 - Right-click the arrow and choose **Reveal Originals** to see all items again. **Refresh Icons** rescans running apps.
-- If the arrow is out of reach, reopen Menubar Extension from Applications to open **Menu Bar Layout**. Choose **More → Restore Controls** to move the arrow and divider closer to the clock. Check the groups after restoring. You can also use **Show Tray** or open the tray directly with **Control + Option + M**.
+- If the arrow is out of reach, reopen Menubar Extension from Applications to open **Menu Bar Layout**. Choose **More → Restore Controls** to move the chevron closer to the clock. Check the groups after restoring. You can also use **Show Tray** or open the tray directly with **Control + Option + M**.
 - Quitting removes the spacer. To uninstall, turn off **Start at login**, quit the app, move it to the Trash and remove its Accessibility permission. To also remove saved settings, run `defaults delete ph.devlin.MenubarExtension` after quitting.
+
+If moving fails, check that the chevron is on screen. **Restore Controls** resets its position and can change which items are hidden. Review the rows before clicking Done. To inspect recent drag and verification events locally, run
+
+```sh
+log show --last 5m --predicate 'subsystem == "ph.devlin.MenubarExtension" AND category == "Movement"'
+```
 
 ## Privacy
 
-Accessibility lets the app find menu bar items, open their menus and move them on request. During a move, a temporary mouse event tap routes the app’s own tagged events. The shortcut recorder listens locally only while recording. Optional Screen Recording access is used to capture individual status windows for the layout and tray. These images stay in memory and may include text displayed by an icon. Turning the option off clears them. Layout identifiers, order and preferences are saved locally. The app does not collect analytics. Signed releases can check GitHub for updates via Sparkle.
+Accessibility lets the app find menu bar items, open their menus and move them on request. An editor move sends a short Command-drag to the original icon. Let the move finish before using the pointer again. The shortcut recorder listens locally only while recording. Optional Screen Recording access is used to capture individual status windows for the layout and tray. These images stay in memory and may include text displayed by an icon. Turning the option off clears them. Layout identifiers, order and preferences are saved locally. The app does not collect analytics. Signed releases can check GitHub for updates via Sparkle.
 
 ## Build from source
 
@@ -54,4 +60,4 @@ The [release guide](RELEASING.md) covers Developer ID signing, notarization and 
 
 ## License and credits
 
-[GNU General Public License v3.0 only](LICENSE) (`GPL-3.0-only`). The shortcut, login, update and packaging code adapts parts of [QuickSwitch](https://github.com/iamdevlinph/macos-app-switch) and [Snip Snap Send](https://github.com/iamdevlinph/snip-snap-send) by the same author. The menu bar movement technique adapts [Ice’s MenuBarItemManager](https://github.com/jordanbaird/Ice/blob/main/Ice/MenuBar/MenuBarItems/MenuBarItemManager.swift) by Jordan Baird (GPL-3.0). The app includes Sparkle under its own license, bundled in the app’s Resources folder.
+[GNU General Public License v3.0 only](LICENSE) (`GPL-3.0-only`). The shortcut, login, update and packaging code adapts parts of [QuickSwitch](https://github.com/iamdevlinph/macos-app-switch) and [Snip Snap Send](https://github.com/iamdevlinph/snip-snap-send) by the same author. The dropdown and layout editor draw on [Ice](https://github.com/jordanbaird/Ice). The menu bar movement technique adapts [Ice’s MenuBarItemManager](https://github.com/jordanbaird/Ice/blob/main/Ice/MenuBar/MenuBarItems/MenuBarItemManager.swift) by Jordan Baird (GPL-3.0). The app includes Sparkle under its own license, bundled in the app’s Resources folder.

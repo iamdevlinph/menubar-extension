@@ -23,7 +23,7 @@ struct MenuBarArtwork {
         return true
     }
 
-    mutating func update(_ items: [Extra]) async {
+    static func update(_ items: [Extra], accept: (NSImage, Extra) -> Bool) async {
         var pending = items.filter { $0.available && $0.center != nil }
         for attempt in 0...1 {
             guard !pending.isEmpty, !Task.isCancelled else { return }
@@ -40,7 +40,8 @@ struct MenuBarArtwork {
                       let window = content.windows.first(where: {
                           Int64($0.windowID) == target.id && $0.owningApplication?.processID == target.pid &&
                               $0.frame == target.rect
-                      }), let image = await Self.capture(window), store(image, for: item) else {
+                      }), let image = await capture(window), !Task.isCancelled,
+                      Access.granted, CGPreflightScreenCaptureAccess(), accept(image, item) else {
                     pending.append(item)
                     continue
                 }

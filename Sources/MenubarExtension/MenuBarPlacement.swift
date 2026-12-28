@@ -26,38 +26,35 @@ struct MenuBarRegion: Equatable, Sendable {
             && strip.minY <= rect.midY && rect.midY < strip.maxY
     }
 
-    // Leave space for a few icons to the left of the marker on a notched display.
-    var dividerOffset: Int { min(440, max(1, Int(strip.width * 0.72))) }
+    // Leave space for a few icons to the left of the chevron on a notched display.
+    var dividerOffset: Int { min(300, max(2, Int(strip.width * 0.72))) }
 
     @MainActor static func region(for item: NSStatusItem) -> MenuBarRegion? {
         guard item.isVisible, let button = item.button, !button.isHidden,
               let window = button.window, window.isVisible else { return nil }
         return NSScreen.screens.map { MenuBarRegion($0) }.first { $0.contains(window.frame) }
     }
+    static func boundary(chevron: CGRect, top: CGFloat) -> Boundary {
+        let y = top - chevron.midY
+        return Boundary(divider: CGPoint(x: chevron.midX, y: y),
+                        toggle: CGPoint(x: chevron.maxX, y: y), tolerance: max(12, chevron.height / 2))
+    }
+
+    static func adjacent(spacer: CGRect, chevron: CGRect) -> Bool {
+        abs(spacer.maxX - chevron.minX) <= 1 && abs(spacer.midY - chevron.midY) <= 1
+    }
 }
 
 enum MenuBarControls {
-    static let arrow = "MenubarExtension.Control"
-    static let divider = "MenubarExtension.Divider"
+    // Reuse the old dividing position so the same items stay hidden on upgrade.
+    static let chevron = "MenubarExtension.Divider"
+    static let spacer = "MenubarExtension.Spacer"
 
-    /// AppKit consults the per-app position hint when the status item is created.
-    /// It may disregard it. Always measure the resulting windows before folding.
     static func prepare(_ defaults: UserDefaults, dividerOffset: Int, reset: Bool = false) {
-        for (name, offset) in [(arrow, 0), (divider, max(1, dividerOffset))] {
-            let key = "NSStatusItem Preferred Position " + name
-            if reset || defaults.object(forKey: key) == nil { defaults.set(offset, forKey: key) }
-        }
-    }
-
-    @MainActor static func marker() -> NSImage {
-        // Text can be clipped by NSStatusBarButton's internal margins.
-        let image = NSImage(size: NSSize(width: 12, height: 16), flipped: false) { bounds in
-            NSColor.black.setFill()
-            NSBezierPath(roundedRect: CGRect(x: bounds.midX - 1.5, y: 0, width: 3, height: bounds.height),
-                         xRadius: 1.5, yRadius: 1.5).fill()
-            return true
-        }
-        image.isTemplate = true
-        return image
+        let key = "NSStatusItem Preferred Position " + chevron
+        let saved = defaults.integer(forKey: key)
+        let position = reset || saved <= 0 || saved >= Int.max ? max(1, dividerOffset) : saved
+        defaults.set(position, forKey: key)
+        defaults.set(position + 1, forKey: "NSStatusItem Preferred Position " + spacer)
     }
 }

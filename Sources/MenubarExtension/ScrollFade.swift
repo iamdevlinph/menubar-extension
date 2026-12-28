@@ -21,21 +21,19 @@ struct ScrollEdges: Equatable {
 /// Fade just the scrolling layer so the background, border and drop guide
 /// remain crisp in both appearances. This mask never intercepts input.
 struct ScrollFade: View {
-    let axis: Axis
     let edges: ScrollEdges
 
     var body: some View {
         GeometryReader { proxy in
-            let horizontal = axis == .horizontal
-            let length = horizontal ? proxy.size.width : proxy.size.height
+            let length = proxy.size.width
             let part = min(0.45, 36 / max(1, length))
             LinearGradient(stops: [
                 .init(color: .black.opacity(edges.start ? 0.08 : 1), location: 0),
                 .init(color: .black, location: part),
                 .init(color: .black, location: 1 - part),
                 .init(color: .black.opacity(edges.end ? 0.08 : 1), location: 1)
-            ], startPoint: horizontal ? UnitPoint(x: 0, y: 0.5) : .top,
-               endPoint: horizontal ? UnitPoint(x: 1, y: 0.5) : .bottom)
+            ], startPoint: UnitPoint(x: 0, y: 0.5),
+               endPoint: UnitPoint(x: 1, y: 0.5))
         }
         .allowsHitTesting(false)
         .accessibilityHidden(true)

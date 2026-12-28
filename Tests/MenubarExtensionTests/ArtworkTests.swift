@@ -5,6 +5,19 @@ import XCTest
 @testable import MenubarExtension
 
 final class ArtworkTests: XCTestCase {
+    func testSystemItemsUseDistinctFallbacksWithoutCapture() async throws {
+        try await MainActor.run {
+            let owner = Owner(key: "system", pid: 1, name: "Control Center")
+            let bar = BarController(login: .preview)
+            let images = try ["clock", "controlcenter", "wifi", "battery", "bluetooth", "now-playing"].map { name in
+                var item = Extra(id: name, owner: owner, title: name)
+                item.statusIdentifier = "com.apple.menuextra." + name
+                return try XCTUnwrap(bar.image(for: item)?.tiffRepresentation)
+            }
+            XCTAssertEqual(Set(images).count, images.count)
+        }
+    }
+
     func testMenuBarIconsUseItemIdentityAndKeepLastGoodCapture() async {
         await MainActor.run {
             let owner = Owner(key: "system", pid: 1, name: "System")
@@ -47,12 +60,12 @@ final class ArtworkTests: XCTestCase {
 
 
 extension ArtworkTests {
-    func testNativeTrayUsesCompactIconRowsEvenAfterAnUpgrade() async {
-        await MainActor.run {
+    func testDropdownFitsOneRowEvenAfterAnUpgrade() async throws {
+        try await MainActor.run {
             _ = NSApplication.shared
-            let owner = Owner(key: "sample", pid: 2_000_000, name: "Sample")
-            let items = (0..<8).map {
-                Extra(id: "icon-\($0)", owner: owner, title: "Sample \($0)", center: CGPoint(x: $0 * 20, y: 10))
+            let items = (0..<8).map { i in
+                let owner = Owner(key: "sample-\(i)", pid: Int32(2_000_000 + i), name: "Sample")
+                return Extra(id: "icon-\(i)", owner: owner, title: "Sample \(i)", center: CGPoint(x: i * 20, y: 10))
             }
             var layout = BarCore.Layout()
             layout.measure(items, at: Boundary(divider: CGPoint(x: 200, y: 10),
@@ -62,11 +75,34 @@ extension ArtworkTests {
             defer { UserDefaults.standard.set(original, forKey: "showNames") }
             UserDefaults.standard.set(true, forKey: "showNames")
             let upgraded = BarController(login: .preview, initialItems: items, initialLayout: layout)
-            let compact = NSHostingView(rootView: RowView(bar: bar)).fittingSize
-            XCTAssertEqual(compact.width, 220, accuracy: 2)
-            XCTAssertEqual(compact.height, 116, accuracy: 2)
-            let saved = NSHostingView(rootView: RowView(bar: upgraded)).fittingSize
+            let compact = NSHostingView(rootView: RowView(bar: bar, maximumWidth: 500)).fittingSize
+            XCTAssertEqual(compact.width, 266, accuracy: 2)
+            XCTAssertEqual(compact.height, 40, accuracy: 2)
+            let saved = NSHostingView(rootView: RowView(bar: upgraded, maximumWidth: 500)).fittingSize
             XCTAssertEqual(saved, compact)
+            let crowded = NSHostingView(rootView: RowView(bar: bar, maximumWidth: 150)).fittingSize
+            XCTAssertEqual(crowded.width, 150, accuracy: 1)
+            XCTAssertEqual(crowded.height, compact.height)
+            #if DEBUG
+            if let output = ProcessInfo.processInfo.environment["MENUBAR_PREVIEW_DIR"], let screen = NSScreen.main {
+                let anchor = CGRect(x: screen.frame.maxX - 32, y: screen.frame.maxY - 24, width: 24, height: 24)
+                let symbols = ["headphones", "moon.fill", "battery.75", "wifi", "timer", "camera", "cloud"]
+                var icons: [Owner: NSImage] = [:]
+                for (item, symbol) in zip(items, symbols) {
+                    icons[item.owner] = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+                }
+                let preview = BarController.preview(items: items, layout: layout, icons: icons)
+                let panel = TrayPanel(bar: preview, screen: screen, anchor: anchor)
+                panel.present()
+                defer { panel.close() }
+                RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+                XCTAssertFalse(panel.isKeyWindow)
+                XCTAssertLessThan(panel.frame.maxX, screen.frame.maxX)
+                XCTAssertLessThan(panel.frame.maxY, anchor.minY)
+                XCTAssertEqual(panel.frame.height, compact.height)
+                try EditorTests.snapshot(try XCTUnwrap(panel.contentView), to: output, name: "Tray")
+            }
+            #endif
         }
     }
 }

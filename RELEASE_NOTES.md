@@ -1,7 +1,9 @@
-**Menubar Extension 1.0.3** focuses on moving and identifying menu bar icons.
+**Menubar Extension 1.0.4** brings hidden icons into a compact dropdown under the menu bar arrow.
 
-- Drag an icon between rows or use its right-click menu. The editor checks where the icon landed and retries temporary failures.
-- Failed moves no longer create tray shortcuts. Existing chain badges are removed. Open Menu Bar Layout to check the positions of your originals.
-- Turn on **Settings → General → Use menu bar icons** to show actual status icons with optional Screen Recording access. Icon images stay in memory. If capture fails, the last usable image, app artwork or an initial keeps the item visible.
+- Drag between **Visible** and **Hidden** in Menu Bar Layout. Both rows follow the order of the original icons. You can also Command-drag the originals across the chevron after choosing Reveal Originals.
+- Turn on **Use menu bar icons** in the layout to capture original artwork with Screen Recording permission. Settings and About are under **More**.
+- Open the layout without revealing hidden icons. The chevron marks the left edge of the visible group.
+- Open or close the dropdown with the arrow or **Control + Option + M**. Scroll horizontally to reach more icons.
+- Click or right-click an icon to interact with the original. Hidden items may briefly reappear while its menu is open.
 
-Some macOS items have fixed positions. If an item cannot move, the editor explains what to try next.
+Some macOS items have fixed positions. The editor checks where each move landed and reports failures.

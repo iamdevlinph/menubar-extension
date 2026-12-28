@@ -6,11 +6,11 @@ struct LayoutView: View {
 
     var body: some View {
         VStack(spacing: 14) {
-            Picker("View", selection: Binding(get: { bar.pane }, set: { bar.select($0) })) {
-                ForEach(Pane.allCases, id: \.self) { pane in Text(pane.rawValue).tag(pane) }
+            if bar.pane != .layout {
+                Button { bar.arrange() } label: {
+                    Label("Menu Bar Layout", systemImage: "chevron.left")
+                }.frame(maxWidth: .infinity, alignment: .leading)
             }
-            .labelsHidden().pickerStyle(.segmented).fixedSize()
-            .disabled(bar.moving)
             switch bar.pane {
             case .layout:
                 if bar.trusted {
@@ -53,15 +53,25 @@ private struct EditorPane: View {
                 } else if let message = bar.warning {
                     Text(message)
                 } else if !bar.correctlyPlaced && !bar.scanning {
-                    Text("Can’t see the arrow? Restore Controls moves it closer to the clock.")
+                    Text("The chevron is out of reach. Click Restore Controls.")
                 } else {
-                    Text("Drag icons between rows or left and right to reorder them.")
+                    Text("Drag between rows. Icons to the right of the chevron stay visible.")
                 }
             }
             .foregroundStyle(.secondary)
             .lineLimit(2).help(bar.warning ?? "")
             .frame(minHeight: 30, alignment: .leading)
             LayoutRows(bar: bar)
+                .task { await bar.watchMenuBar() }
+            HStack {
+                Toggle("Use menu bar icons", isOn: Binding(get: { bar.useMenuBarIcons }, set: { bar.setMenuBarIcons($0) }))
+                    .help("Use Screen Recording to capture individual menu bar icons in memory.")
+                if bar.needsRecordingAccess {
+                    Button("Allow Screen Recording…") { bar.openRecordingSettings() }.buttonStyle(.link)
+                } else if !bar.useMenuBarIcons {
+                    Text("Requires Screen Recording").foregroundStyle(.secondary)
+                }
+            }.font(.callout)
             Spacer(minLength: 0)
             HStack(spacing: 10) {
                 Button { bar.manualRefresh() } label: {
@@ -70,8 +80,10 @@ private struct EditorPane: View {
                 .help("Refresh icons").disabled(bar.scanning)
                 Menu("More") {
                     Button("Restore Controls") { bar.restoreControls() }
-                    Button("Use Menu Bar Order") { bar.nativeOrder() }.disabled(bar.layout.order.isEmpty)
                     Button("Keep Visible") { bar.keepVisible() }
+                    Divider()
+                    Button("Settings…") { bar.settings() }
+                    Button("About Menubar Extension") { bar.about() }
                     Divider()
                     Button("Quit Menubar Extension") { bar.quit() }
                 }.fixedSize()
@@ -116,11 +128,7 @@ private struct SettingsPane: View {
                         .font(.callout).foregroundStyle(.secondary)
                 }
                 if bar.needsRecordingAccess {
-                    Button("Allow in Screen Recording…") {
-                        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture") {
-                            NSWorkspace.shared.open(url)
-                        }
-                    }
+                    Button("Allow in Screen Recording…") { bar.openRecordingSettings() }
                 }
                 Toggle(isOn: Binding(get: { login.isRegistered }, set: { login.setEnabled($0) })) {
                     Text("Start at login")

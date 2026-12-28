@@ -69,6 +69,12 @@ enum ExtrasScanner {
               let target = targets(for: item.owner).first(where: { $0.item.id == item.id }) else {
             return .missing
         }
+        // AXShowMenu is not equivalent to a secondary click for many utilities.
+        if let window = StatusWindow.match(target.item, in: StatusWindow.visible()),
+           window.click(target.item, secondary: contextMenu) {
+            return .opened
+        }
+        guard Access.granted else { return .missing }
         let element = target.element
         AXUIElementSetMessagingTimeout(element, 0.8)
         var code = AXUIElementPerformAction(element, (contextMenu ? kAXShowMenuAction : kAXPressAction) as CFString)
@@ -108,7 +114,8 @@ enum ExtrasScanner {
             let name = multiple ? "\(owner.name) \(index + 1)" : owner.name
             let title = multiple && !description.isEmpty && description != owner.name ? description : name
             let detail = title == description ? name : description
-            let item = Extra(id: id, owner: owner, title: title, detail: detail, center: center(fields))
+            var item = Extra(id: id, owner: owner, title: title, detail: detail, center: center(fields))
+            item.statusIdentifier = identifier
             return Target(item: item, element: child)
         }
     }
@@ -220,11 +227,11 @@ struct VisibleSlot: Sendable {
         right = i < remaining.count ? remaining[i] : nil
     }
 
-    func contains(_ item: Extra, in observed: [Extra], at edge: Boundary) -> Bool {
-        guard let x = item.center?.x, edge.isLeft(item.center) == false else { return false }
+    func contains(_ item: Extra, in observed: [Extra], at edge: Boundary, hidden: Bool = false) -> Bool {
+        guard let x = item.center?.x, edge.isLeft(item.center) == hidden else { return false }
         for anchor in neighbours {
             guard let found = observed.first(where: { $0.id == anchor.id && $0.owner == anchor.owner }),
-                  let center = found.center, edge.isLeft(center) == false,
+                  let center = found.center, edge.isLeft(center) == hidden,
                   anchor.id == left?.id ? center.x < x : center.x > x else { return false }
         }
         return true
@@ -232,62 +239,17 @@ struct VisibleSlot: Sendable {
 }
 
 enum MoveResult {
-    case sent, busy, missing, unavailable, deliveryFailed
+    case sent, busy, missing, unavailable, offscreen, deliveryFailed
 
     var message: String {
         switch self {
         case .busy: return "Release the mouse and modifier keys and try again."
         case .missing: return "Couldn’t locate a unique menu bar icon. Refresh and try again."
+        case .offscreen: return "The original is outside the visible menu bar. Make room beside the notch and try again."
         case .unavailable: return "The destination is out of reach. Choose More → Restore Controls."
         case .deliveryFailed: return "Couldn’t send the move. Check Accessibility and try again."
-        case .sent: return "macOS didn’t confirm the move. Try Command-dragging the original across the divider."
+        case .sent: return "macOS didn’t confirm the move. Try Command-dragging the original across the chevron."
         }
-    }
-}
-
-// Adapted from Ice's MenuBarItemManager (Jordan Baird, GPL-3.0).
-// Forward only our tagged mouse event after WindowServer has processed it.
-private final class MoveRelay {
-    let pid: pid_t
-    var pending: CGEvent?
-    init(pid: pid_t) { self.pid = pid }
-
-    func deliver(down: CGEvent, up: CGEvent) -> Bool {
-        let mask = (1 << CGEventType.leftMouseDown.rawValue) | (1 << CGEventType.leftMouseUp.rawValue)
-        guard let tap = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .tailAppendEventTap,
-            options: .defaultTap, eventsOfInterest: CGEventMask(mask), callback: { _, type, event, context in
-                if let context {
-                    let relay = Unmanaged<MoveRelay>.fromOpaque(context).takeUnretainedValue()
-                    if let sent = relay.pending, type == sent.type,
-                       event.getIntegerValueField(.eventSourceUserData) == sent.getIntegerValueField(.eventSourceUserData) {
-                        relay.pending = nil
-                        sent.postToPid(relay.pid)
-                        CFRunLoopStop(CFRunLoopGetCurrent())
-                        return nil
-                    }
-                }
-                return Unmanaged.passUnretained(event)
-            }, userInfo: Unmanaged.passUnretained(self).toOpaque()) else { return false }
-        let loop = CFRunLoopGetCurrent()
-        let mode = "MenubarExtension.Move" as CFString
-        let source = CFMachPortCreateRunLoopSource(nil, tap, 0)
-        CFRunLoopAddSource(loop, source, CFRunLoopMode(mode))
-        defer {
-            CFRunLoopRemoveSource(loop, source, CFRunLoopMode(mode))
-            CFMachPortInvalidate(tap)
-        }
-        for event in [down, up] {
-            pending = event
-            event.post(tap: .cgSessionEventTap)
-            CFRunLoopRunInMode(CFRunLoopMode(mode), 0.15, false)
-            if pending != nil {
-                // Always release a possibly delivered mouse-down.
-                up.postToPid(pid)
-                return false
-            }
-            if event === down { Thread.sleep(forTimeInterval: 0.05) }
-        }
-        return true
     }
 }
 
@@ -300,8 +262,8 @@ extension ExtrasScanner {
             && CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: .mouseMoved) >= 0.1
     }
 
-    static func move(_ item: Extra, hidden: Bool, at edge: Boundary, dividerWidth: CGFloat,
-                     dividerID: Int64, visibleStrip: CGRect, slot: VisibleSlot?, outside: CGPoint) -> MoveResult {
+    static func move(_ item: Extra, hidden: Bool, at edge: Boundary, destinationX: CGFloat,
+                     dividerID: Int64, visibleStrip: CGRect, slot: VisibleSlot?) -> MoveResult {
         guard Access.granted, edge.safeToFold,
               let current = targets(for: item.owner).first(where: { $0.item.id == item.id }),
               let start = current.item.center, edge.isLeft(start) != nil else { return .missing }
@@ -309,19 +271,18 @@ extension ExtrasScanner {
             targets(for: anchor.owner).first { $0.item.id == anchor.id }?.item
         }
         guard anchors.count == (slot?.neighbours.count ?? 0),
-              anchors.allSatisfy({ edge.isLeft($0.center) == false }) else { return .missing }
+              anchors.allSatisfy({ edge.isLeft($0.center) == hidden }) else { return .missing }
         if MoveCheck.confirmed(current.item, hidden: hidden, slot: slot, observed: anchors, edge: edge) { return .sent }
         let windows = StatusWindow.visible()
-        guard visibleStrip.contains(start),
-              let window = StatusWindow.match(current.item, in: windows) else { return .missing }
-        let distance = max(1, dividerWidth / 2 - 1)
-        var end = CGPoint(x: edge.divider.x + (hidden ? -distance : distance), y: edge.divider.y)
+        guard visibleStrip.contains(start) else { return .offscreen }
+        guard let window = StatusWindow.match(current.item, in: windows) else { return .missing }
+        var end = CGPoint(x: destinationX, y: edge.divider.y)
         var destination = dividerID
         if let slot, !slot.neighbours.isEmpty {
             for anchor in anchors {
                 guard let target = StatusWindow.match(anchor, in: windows),
                       target.id != window.id, target.rect.width >= 6 else { continue }
-                let x = anchor.id == slot.left?.id ? target.rect.maxX - 2 : target.rect.minX + 2
+                let x = anchor.id == slot.left?.id ? target.rect.maxX : target.rect.minX
                 let point = CGPoint(x: x, y: target.rect.midY)
                 guard visibleStrip.contains(point) else { continue }
                 destination = target.id
@@ -331,33 +292,44 @@ extension ExtrasScanner {
             if destination == dividerID { return .missing }
         }
         guard visibleStrip.contains(end), destination > 0 else { return .unavailable }
-        guard let source = CGEventSource(stateID: .hidSystemState) else { return .deliveryFailed }
-        source.localEventsSuppressionInterval = 0
-        func event(_ type: CGEventType, at point: CGPoint, target: Int64) -> CGEvent? {
-            guard let event = CGEvent(mouseEventSource: source, mouseType: type,
-                                      mouseCursorPosition: point, mouseButton: .left) else { return nil }
-            event.flags = type == .leftMouseDown ? .maskCommand : []
-            event.setIntegerValueField(.eventSourceUserData, value: Int64.random(in: 1...Int64.max))
-            event.setIntegerValueField(.eventTargetUnixProcessID, value: Int64(window.pid))
-            event.setIntegerValueField(.mouseEventWindowUnderMousePointer, value: target)
-            event.setIntegerValueField(.mouseEventWindowUnderMousePointerThatCanHandleThisEvent, value: target)
-            if let field = CGEventField(rawValue: 0x33) {
-                event.setIntegerValueField(field, value: target)
-            }
-            return event
+        guard let source = CGEventSource(stateID: .hidSystemState),
+              let down = window.event(.leftMouseDown, source: source, at: start, target: window.id, moving: true),
+              let up = window.event(.leftMouseUp, source: source, at: end, target: destination, moving: true)
+        else { return .deliveryFailed }
+        // Create the entire gesture first so allocation failure cannot strand a mouse-down.
+        let steps = 10
+        var drags: [CGEvent] = []
+        for i in 1...steps {
+            let t = CGFloat(i) / CGFloat(steps)
+            let point = CGPoint(x: start.x + (end.x - start.x) * t, y: start.y + (end.y - start.y) * t)
+            guard let drag = window.event(.leftMouseDragged, source: source, at: point,
+                                          target: window.id, moving: true) else { return .deliveryFailed }
+            drags.append(drag)
         }
-        // An offscreen press targets the window by ID without clicking the app below the pointer.
-        guard let down = event(.leftMouseDown, at: outside, target: window.id),
-              let up = event(.leftMouseUp, at: end, target: destination) else { return .deliveryFailed }
-        guard inputSettled, Access.granted,
-              NSRunningApplication.current.isActive else { return .busy }
+        guard inputSettled, Access.granted, NSRunningApplication.current.isActive else { return .busy }
+        let latest = StatusWindow.visible()
+        guard StatusWindow.match(current.item, in: latest) == window,
+              let target = windows.first(where: { $0.id == destination }), latest.contains(target),
+              abs(target.rect.midY - end.y) <= 1,
+              min(abs(target.rect.minX - end.x), abs(target.rect.maxX - end.x)) <= 1
+        else { return .missing }
+
         let original = CGEvent(source: nil)?.location
-        defer {
-            if let original, let point = CGEvent(source: nil)?.location, point == end || point == outside {
-                CGWarpMouseCursorPosition(original)
-            }
+        // WindowServer tracks the Command-drag between windows. PID-only events can
+        // report delivery without changing the actual status item position.
+        down.post(tap: .cghidEventTap)
+        Thread.sleep(forTimeInterval: 0.1)
+        for drag in drags {
+            drag.post(tap: .cghidEventTap)
+            Thread.sleep(forTimeInterval: 0.02)
         }
-        return MoveRelay(pid: window.pid).deliver(down: down, up: up) ? .sent : .deliveryFailed
+        up.post(tap: .cghidEventTap)
+        Thread.sleep(forTimeInterval: 0.02)
+        if let original, let point = CGEvent(source: nil)?.location,
+           abs(point.x - end.x) <= 1, abs(point.y - end.y) <= 1 {
+            CGWarpMouseCursorPosition(original)
+        }
+        return .sent
     }
 }
 
@@ -371,6 +343,6 @@ struct MoveCheck {
     }
 
     static func confirmed(_ item: Extra, hidden: Bool, slot: VisibleSlot?, observed: [Extra], edge: Boundary) -> Bool {
-        edge.isLeft(item.center) == hidden && (slot?.contains(item, in: observed, at: edge) ?? true)
+        edge.isLeft(item.center) == hidden && (slot?.contains(item, in: observed, at: edge, hidden: hidden) ?? true)
     }
 }

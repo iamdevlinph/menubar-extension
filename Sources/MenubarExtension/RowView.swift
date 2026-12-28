@@ -3,6 +3,22 @@ import SwiftUI
 import BarCore
 
 enum Artwork {
+    static func systemFallback(_ identifier: String) -> NSImage? {
+        let symbol: String
+        switch identifier {
+        case "com.apple.menuextra.clock": symbol = "clock"
+        case "com.apple.menuextra.controlcenter": symbol = "switch.2"
+        case "com.apple.menuextra.wifi": symbol = "wifi"
+        case "com.apple.menuextra.battery": symbol = "battery.50"
+        case "com.apple.menuextra.bluetooth": symbol = "antenna.radiowaves.left.and.right"
+        case "com.apple.menuextra.now-playing": symbol = "play.circle"
+        case "com.apple.menuextra.volume": symbol = "speaker.wave.2"
+        case "com.apple.menuextra.focusmode": symbol = "moon"
+        default: return nil
+        }
+        return NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+    }
+
     /// A valid NSImage may still be fully transparent.
     static func hasPixels(_ image: NSImage) -> Bool {
         rendering(for: image) != nil
@@ -36,6 +52,7 @@ struct Badge: View {
     let item: Extra
     let bar: BarController
     var side: CGFloat = 32
+    var width: CGFloat?
 
     var body: some View {
         Group {
@@ -52,7 +69,7 @@ struct Badge: View {
                     }
             }
         }
-        .frame(width: side, height: side)
+        .frame(width: width ?? side, height: side)
         .overlay(alignment: .bottomTrailing) {
             if !item.available {
                 Image(systemName: "exclamationmark.circle.fill")
@@ -71,63 +88,106 @@ extension Extra {
     }
 }
 
-/// The popup only opens menus. All changes to a layout start in the editor.
+/// A contextual click should open the original menu directly, without a second menu.
+private struct SecondaryClick: NSViewRepresentable {
+    var action: () -> Void
+
+    final class Target: NSView {
+        var action: (() -> Void)?
+        override func hitTest(_ point: NSPoint) -> NSView? {
+            guard let type = NSApp.currentEvent?.type, type == .rightMouseDown || type == .rightMouseUp else { return nil }
+            return super.hitTest(point)
+        }
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+        override func rightMouseDown(with event: NSEvent) {}
+        override func rightMouseUp(with event: NSEvent) {
+            if bounds.contains(convert(event.locationInWindow, from: nil)) { action?() }
+        }
+    }
+
+    func makeNSView(context: Context) -> Target { Target() }
+    func updateNSView(_ view: Target, context: Context) { view.action = action }
+}
+
 @MainActor
 struct RowView: View {
     @ObservedObject var bar: BarController
+    var maximumWidth: CGFloat
+    var keyboard = false
+    var resize: (CGSize) -> Void = { _ in }
     @State private var hovered: String?
+    @FocusState private var focused: String?
     @Namespace private var viewport
     @State private var edges = ScrollEdges()
+
+    private let iconHeight: CGFloat = 22
+    private let padding: CGFloat = 5
+
+    private func width(for item: Extra) -> CGFloat {
+        guard let size = bar.image(for: item)?.size, size.height > 0 else { return iconHeight }
+        return max(iconHeight, iconHeight * size.width / size.height)
+    }
 
     var body: some View {
         let entries = bar.row
         let space = viewport
-        VStack(spacing: 8) {
+        Group {
             if entries.isEmpty {
-                VStack(spacing: 9) {
-                    Text(bar.scanning ? "Looking for icons…" : "Your tray is empty").font(.headline)
-                    Button("Menu Bar Layout…") { bar.arrange() }
-                }.frame(width: 214, height: 82)
+                Button(bar.scanning ? "Looking for icons…" : "No hidden icons · Edit Layout…") { bar.arrange() }
+                    .buttonStyle(.plain).padding(.horizontal, 10).frame(height: 30)
             } else {
-                let columns = min(entries.count, 4)
-                let rows = (entries.count + columns - 1) / columns
-                let height = min(380, CGFloat(rows * 50 - 2))
-                ScrollView(.vertical) {
-                    LazyVGrid(columns: Array(repeating: GridItem(.fixed(49), spacing: 2), count: columns), spacing: 2) {
+                let width = min(maximumWidth - 2 * padding, entries.reduce(0) { $0 + self.width(for: $1) + 10 })
+                ScrollView(.horizontal) {
+                    HStack(spacing: 0) {
                         ForEach(entries) { item in
-                            Button { bar.open(item) } label: {
-                                Badge(item: item, bar: bar)
-                                    .frame(width: 49, height: 48).contentShape(Rectangle())
+                            Button {
+                                bar.open(item, contextMenu: NSApp.currentEvent?.modifierFlags.contains(.control) == true)
+                            } label: {
+                                Badge(item: item, bar: bar, side: iconHeight, width: self.width(for: item))
+                                    .padding(.horizontal, 5).frame(height: 30).contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
-                            .background(hovered == item.id ? Color.accentColor.opacity(0.15) : Color.clear,
-                                        in: RoundedRectangle(cornerRadius: 9))
+                            .background(hovered == item.id ? Color.primary.opacity(0.12) : .clear,
+                                        in: RoundedRectangle(cornerRadius: 6))
+                            .overlay { SecondaryClick { bar.open(item, contextMenu: true) }.accessibilityHidden(true) }
                             .onHover { inside in hovered = inside ? item.id : nil }
                             .accessibilityLabel(item.help)
+                            .accessibilityAction(named: "Open Context Menu") { bar.open(item, contextMenu: true) }
                             .help(item.help)
-                            .contextMenu {
-                                Button("Open Menu") { bar.open(item) }
-                                Button("Open Context Menu") { bar.open(item, contextMenu: true) }
-                                Divider()
-                                Button("Menu Bar Layout…") { bar.arrange() }
+                            .focused($focused, equals: item.id)
+                            .overlay {
+                                if focused == item.id {
+                                    RoundedRectangle(cornerRadius: 6).strokeBorder(Color.accentColor, lineWidth: 2)
+                                        .allowsHitTesting(false)
+                                }
+                            }
+                            .onKeyPress(keys: [.leftArrow, .rightArrow, .return]) { key in
+                                if key.key == .return {
+                                    bar.open(item, contextMenu: key.modifiers.contains(.control))
+                                } else if let i = entries.firstIndex(where: { $0.id == item.id }) {
+                                    let next = i + (key.key == .leftArrow ? -1 : 1)
+                                    if entries.indices.contains(next) { focused = entries[next].id }
+                                }
+                                return .handled
                             }
                         }
                     }
                     .onGeometryChange(for: ScrollEdges.self) { proxy in
                         let frame = proxy.frame(in: .named(space))
-                        return ScrollEdges(offset: frame.minY, length: frame.height, viewport: height)
+                        return ScrollEdges(offset: frame.minX, length: frame.width, viewport: width)
                     } action: { edges = $0 }
                 }
+                .scrollIndicators(.hidden)
                 .scrollBounceBehavior(.basedOnSize)
-                .frame(width: CGFloat(columns * 51 - 2), height: height)
+                .frame(width: width, height: 30)
                 .coordinateSpace(name: space)
-                .mask { ScrollFade(axis: .vertical, edges: edges) }
-            }
-            if let text = bar.warning {
-                Text(text).font(.caption).foregroundStyle(.secondary)
-                    .frame(width: 205).fixedSize(horizontal: false, vertical: true)
+                .mask { ScrollFade(edges: edges) }
+                .onAppear { if keyboard { focused = entries.first?.id } }
             }
         }
-        .padding(9).fixedSize()
+        .padding(padding).fixedSize()
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 11))
+        .overlay { RoundedRectangle(cornerRadius: 11).strokeBorder(.primary.opacity(0.13)).allowsHitTesting(false) }
+        .onGeometryChange(for: CGSize.self) { $0.size } action: { resize($0) }
     }
 }

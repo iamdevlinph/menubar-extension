@@ -19,29 +19,36 @@ final class PlacementTests: XCTestCase {
         XCTAssertFalse(macbook.contains(CGRect(x: 1090, y: 878, width: 22, height: 32)))
         XCTAssertTrue(macbook.contains(CGRect(x: 1090, y: 950, width: 22, height: 32)))
         XCTAssertLessThan(CGFloat(macbook.dividerOffset), macbook.strip.width)
+        let region = MenuBarRegion(display: CGRect(x: 0, y: 0, width: 1800, height: 1169),
+                                   topRight: CGRect(x: 1010, y: 1131, width: 790, height: 38), thickness: 24)
+        XCTAssertFalse(region.contains(CGRect(x: 838, y: 1126, width: 38, height: 43)))
+        XCTAssertTrue(region.contains(CGRect(x: 1386, y: 1126, width: 38, height: 43)))
+        XCTAssertTrue(region.contains(CGRect(x: 1564, y: 1126, width: 31, height: 43)))
     }
 
-    func testMarkerIsAVisibleTemplate() async {
-        await MainActor.run {
-            let image = MenuBarControls.marker()
-            XCTAssertTrue(image.isTemplate)
-            XCTAssertTrue(Artwork.hasPixels(image))
-        }
+    func testChevronSeparatesRowsAndRequiresAdjacentSpace() {
+        let arrow = CGRect(x: 1400, y: 1126, width: 32, height: 43)
+        let boundary = MenuBarRegion.boundary(chevron: arrow, top: 1169)
+        XCTAssertEqual(boundary.isLeft(CGPoint(x: 1390, y: 22)), true)
+        XCTAssertEqual(boundary.isLeft(CGPoint(x: 1442, y: 22)), false)
+        let blank = CGRect(x: 1384, y: 1126, width: 16, height: 43)
+        XCTAssertTrue(MenuBarRegion.adjacent(spacer: blank, chevron: arrow))
+        XCTAssertFalse(MenuBarRegion.adjacent(spacer: blank.offsetBy(dx: -30, dy: 0), chevron: arrow))
+        XCTAssertFalse(MenuBarRegion.adjacent(spacer: blank.offsetBy(dx: 0, dy: 50), chevron: arrow))
     }
 
-    func testRestoreWritesOnlyOurTwoPositionHintsAndPreservesCustomPositionsOnLaunch() throws {
+    func testChevronPreservesOldHiddenBoundaryUnlessReset() throws {
         let name = UUID().uuidString
         let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
         defer { defaults.removePersistentDomain(forName: name) }
         let key = "NSStatusItem Preferred Position "
-        defaults.set(785, forKey: key + MenuBarControls.arrow)
+        defaults.set(325, forKey: key + "MenubarExtension.Divider")
         defaults.set(24, forKey: key + "Other")
-        MenuBarControls.prepare(defaults, dividerOffset: 325)
-        XCTAssertEqual(defaults.integer(forKey: key + MenuBarControls.arrow), 785)
-        XCTAssertEqual(defaults.integer(forKey: key + MenuBarControls.divider), 325)
-        MenuBarControls.prepare(defaults, dividerOffset: 1, reset: true)
-        XCTAssertEqual(defaults.object(forKey: key + MenuBarControls.arrow) as? Int, 0)
-        XCTAssertEqual(defaults.integer(forKey: key + MenuBarControls.divider), 1)
+        MenuBarControls.prepare(defaults, dividerOffset: 300)
+        XCTAssertEqual(defaults.integer(forKey: key + MenuBarControls.chevron), 325)
+        MenuBarControls.prepare(defaults, dividerOffset: 300, reset: true)
+        XCTAssertEqual(defaults.integer(forKey: key + MenuBarControls.chevron), 300)
+        XCTAssertEqual(defaults.integer(forKey: key + MenuBarControls.spacer), 301)
         XCTAssertEqual(defaults.integer(forKey: key + "Other"), 24)
     }
 
@@ -75,5 +82,16 @@ final class PlacementTests: XCTestCase {
         let slot = VisibleSlot(in: [extra("b", x: 150)], excluding: "a", index: 0)
         XCTAssertFalse(MoveCheck.confirmed(visible, hidden: false, slot: slot, observed: slot.neighbours, edge: edge))
         XCTAssertTrue(MoveCheck.confirmed(extra("a", x: 130), hidden: false, slot: slot, observed: slot.neighbours, edge: edge))
+    }
+
+    func testHiddenDropUsesNativeNeighboursOnHiddenSide() {
+        let edge = Boundary(divider: CGPoint(x: 100, y: 16), toggle: CGPoint(x: 140, y: 16), tolerance: 8)
+        let a = extra("a", x: 30), b = extra("b", x: 80)
+        let slot = VisibleSlot(in: [a, b], excluding: "new", index: 1)
+        let inserted = extra("new", x: 50)
+        XCTAssertTrue(MoveCheck.confirmed(inserted, hidden: true, slot: slot, observed: [a,b], edge: edge))
+        XCTAssertFalse(MoveCheck.confirmed(inserted, hidden: true, slot: slot, observed: [b], edge: edge))
+        XCTAssertFalse(MoveCheck.confirmed(inserted, hidden: true, slot: slot, observed: [a,extra("b", x: 160)], edge: edge))
+        XCTAssertFalse(MoveCheck.confirmed(extra("new", x: 90), hidden: true, slot: slot, observed: [a,b], edge: edge))
     }
 }

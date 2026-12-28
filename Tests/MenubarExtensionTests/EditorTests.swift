@@ -23,14 +23,40 @@ final class EditorTests: XCTestCase {
         XCTAssertEqual(ScrollEdges(row: viewport, viewport: nil), ScrollEdges())
     }
 
-    func testTallTrayFadesOnlyWhereMoreRowsAreHidden() {
-        let top = ScrollEdges(offset: 0, length: 498, viewport: 380)
-        let bottom = ScrollEdges(offset: -118, length: 498, viewport: 380)
-        XCTAssertFalse(top.start)
-        XCTAssertTrue(top.end)
-        XCTAssertTrue(bottom.start)
-        XCTAssertFalse(bottom.end)
-        XCTAssertEqual(ScrollEdges(offset: -8, length: 348, viewport: 380), ScrollEdges())
+    func testNativeDragRoutesOnlyLocalDropsToTheMeasuredSlot() async throws {
+        try await MainActor.run {
+            _ = NSApplication.shared
+            let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 360, height: 200),
+                                  styleMask: .borderless, backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            defer { window.close() }
+            let owner = Owner(key: "sample", pid: 1, name: "Sample")
+            let items = (0..<12).map { Extra(id: String($0), owner: owner, title: nil) }
+            let visible = EditorScroll(frame: CGRect(x: 20, y: 120, width: 310, height: 60))
+            let hidden = EditorScroll(frame: CGRect(x: 20, y: 20, width: 310, height: 60))
+            window.contentView?.addSubview(visible)
+            window.contentView?.addSubview(hidden)
+            visible.documentView = NSView(frame: CGRect(x: 0, y: 0, width: 500, height: 60))
+            hidden.documentView = NSView(frame: CGRect(x: 0, y: 0, width: 20, height: 60))
+            visible.entries = items
+            visible.contentView.scroll(to: CGPoint(x: 80, y: 0))
+            let start = NSPoint(x: 50, y: 150)
+            let item = try XCTUnwrap(visible.item(at: start))
+            XCTAssertEqual(item.id, "2")
+            var received: [(String, Int)] = []
+            hidden.move = { received.append(($0.id, $1)) }
+            visible.move = hidden.move
+            let end = NSPoint(x: 305, y: 50)
+            XCTAssertTrue(hidden.performDrop(item, from: visible, at: end))
+            XCTAssertEqual(received.first?.0, item.id)
+            XCTAssertEqual(received.first?.1, 0)
+            XCTAssertTrue(visible.performDrop(item, from: visible, at: NSPoint(x: 166, y: 150)))
+            XCTAssertEqual(received.last?.1, 4)
+            XCTAssertFalse(hidden.performDrop(item, from: visible, at: start))
+            visible.entries.removeAll()
+            XCTAssertFalse(hidden.performDrop(item, from: visible, at: end))
+            XCTAssertEqual(received.count, 2)
+        }
     }
 
     func testEmptyRowAndDropsOutsideTheEditor() {
@@ -142,7 +168,7 @@ final class EditorTests: XCTestCase {
     }
 
     /// Only draw the view created above. Never read a display or another window.
-    @MainActor private static func snapshot(_ view: NSView, to directory: String, name: String) throws {
+    @MainActor static func snapshot(_ view: NSView, to directory: String, name: String) throws {
         view.layoutSubtreeIfNeeded()
         let rect = view.bounds
         let rep = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: rect))

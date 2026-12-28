@@ -1,6 +1,7 @@
 import AppKit
 import BarCore
 import Combine
+import OSLog
 import Sparkle
 import SwiftUI
 
@@ -15,29 +16,30 @@ struct MenubarExtension {
     }
 }
 
-enum Pane: String, CaseIterable { case layout = "Menu Bar Layout", settings = "Settings", about = "About" }
+enum Pane { case layout, settings, about }
+
+let moveLog = Logger(subsystem: "ph.devlin.MenubarExtension", category: "Movement")
 
 @MainActor
-final class BarController: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPopoverDelegate, ObservableObject {
+final class BarController: NSObject, NSApplicationDelegate, NSWindowDelegate, ObservableObject {
     private static let storageKey = "layout-v1"
+    private var owners: @MainActor () -> [Owner] = ExtrasScanner.owners
     private var toggle: NSStatusItem!
-    private var divider: NSStatusItem!
-    private let popover = NSPopover()
+    private var spacer: NSStatusItem?
     private var editor: NSWindow?
-    private var trayPanel: NSPanel?
+    private var trayPanel: TrayPanel?
     private var repositioned = false
     private var checkControlsOnLaunch = false
     private var deferred: DispatchWorkItem?
     private var scanAgain = false
     private var generation = 0
-    private var restoreOnClose = false
-    private var dismissClick: TimeInterval?
     private var iconCache: [Owner: NSImage] = [:]
     private var captureTask: Task<Void, Never>?
     @Published private var artwork = MenuBarArtwork()
     @Published private(set) var useMenuBarIcons = UserDefaults.standard.bool(forKey: "useMenuBarIcons")
     @Published private(set) var needsRecordingAccess = false
     private var acting = false
+    private var rehide: Task<Void, Never>?
     private var updater: SPUStandardUpdaterController?
     lazy var updates = UpdateAction(
         isConfigured: Bundle.main.object(forInfoDictionaryKey: "SUPublicEDKey") != nil
@@ -57,7 +59,9 @@ final class BarController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     @Published private(set) var correctlyPlaced = false
     @Published private(set) var pane: Pane = .layout
 
-    var row: [Extra] { layout.row(from: items) }
+    var row: [Extra] {
+        folded ? layout.row(from: items) : items.filter { layout.inRow($0.id) }
+    }
     var otherItems: [Extra] { items.filter { !layout.inRow($0.id) } }
 
     init(login: LoginItem, initialItems: [Extra] = [], initialLayout: BarCore.Layout = .init()) {
@@ -76,6 +80,16 @@ final class BarController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         bar.correctlyPlaced = true
         return bar
     }
+    // The opt-in live test owns its status items in the XCTest process.
+    func fixtureEditor(owner: Owner, spacer: NSStatusItem, arrow: NSStatusItem) -> NSWindow {
+        owners = { [owner] }
+        self.spacer = spacer
+        toggle = arrow
+        useMenuBarIcons = false
+        let window = makeEditorWindow()
+        editor = window
+        return window
+    }
     #endif
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -86,7 +100,7 @@ final class BarController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         if let saved { layout = saved }
         installItems()
         observeChanges()
-        shortcuts.start { [weak self] in self?.toggleTray() }
+        shortcuts.start { [weak self] in self?.toggleTrayFromKeyboard() }
         startUpdates()
         if !trusted || saved == nil {
             if !loginLaunch { arrange() }
@@ -104,20 +118,16 @@ final class BarController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     func applicationWillTerminate(_ notification: Notification) {
         deferred?.cancel()
         shortcuts.stop()
-        divider.length = NSStatusItem.squareLength
+        spacer?.length = 1
         NSWorkspace.shared.notificationCenter.removeObserver(self)
         NotificationCenter.default.removeObserver(self)
     }
 
     private func installItems(reset: Bool = false) {
-        let offset = NSScreen.main.map { MenuBarRegion($0).dividerOffset } ?? 320
-        // Don't relocate a previously folded group during an upgrade.
-        if !layout.folded || reset {
-            MenuBarControls.prepare(.standard, dividerOffset: reset ? min(300, offset) : offset, reset: reset)
-        }
-        // New status items extend leftwards. The permanent control stays on the right.
+        let offset = NSScreen.main.map { MenuBarRegion($0).dividerOffset } ?? 300
+        MenuBarControls.prepare(.standard, dividerOffset: offset, reset: reset)
         toggle = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-        toggle.autosaveName = MenuBarControls.arrow
+        toggle.autosaveName = MenuBarControls.chevron
         toggle.isVisible = true
         if let button = toggle.button {
             button.toolTip = "Menubar Extension · Right-click for settings"
@@ -126,32 +136,26 @@ final class BarController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             button.sendAction(on: [.leftMouseUp, .rightMouseUp])
         }
         updateArrow(open: false)
-        divider = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-        divider.autosaveName = MenuBarControls.divider
-        divider.isVisible = true
-        divider.button?.target = self
-        divider.button?.action = #selector(arrange)
-        divider.button?.setAccessibilityLabel("Menubar Extension divider. Arrange menu bar items")
-        divider.button?.toolTip = "Open Menu Bar Layout"
-        showOriginals()
-        popover.behavior = .transient
-        popover.animates = false
-        popover.delegate = self
+        // Create together. Inserting a spacer later can split the pair on a busy bar.
+        let blank = NSStatusBar.system.statusItem(withLength: 1)
+        blank.autosaveName = MenuBarControls.spacer
+        blank.button?.isEnabled = false
+        blank.button?.setAccessibilityElement(false)
+        spacer = blank
     }
 
     func restoreControls() {
         guard !moving else { return }
         closeTray()
-        restoreOnClose = false
         repositioned = true
         checkControlsOnLaunch = false
         showOriginals()
         layout.folded = false
         save()
-        NSStatusBar.system.removeStatusItem(divider)
+        if let spacer { NSStatusBar.system.removeStatusItem(spacer) }
         NSStatusBar.system.removeStatusItem(toggle)
         installItems(reset: true)
-        warning = "Look near the clock for the arrow and bold line. Review both groups before clicking Done."
+        warning = "Icons left of the chevron will be hidden. Review both groups before clicking Done."
         rescanSoon(delay: 0.5)
     }
 
@@ -167,43 +171,32 @@ final class BarController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     }
 
     private func showOriginals() {
+        rehide?.cancel()
         generation += 1
         folding = false
-        divider.length = NSStatusItem.squareLength
-        divider.button?.title = ""
-        divider.button?.imagePosition = .imageOnly
-        divider.button?.image = MenuBarControls.marker()
+        spacer?.length = 1
         correctlyPlaced = false
         folded = false
     }
 
     private func boundary() -> Boundary? {
-        guard !folded, let left = divider.button?.window?.frame,
-              let right = toggle.button?.window?.frame, let primary = NSScreen.screens.first,
-              let region = MenuBarRegion.region(for: divider), region == MenuBarRegion.region(for: toggle)
-        else { return nil }
-        return Boundary(
-            divider: CGPoint(x: left.midX, y: primary.frame.maxY - left.midY),
-            toggle: CGPoint(x: right.midX, y: primary.frame.maxY - right.midY),
-            tolerance: max(12, NSStatusBar.system.thickness * 0.8)
-        )
+        guard let frame = toggle.button?.window?.frame, let primary = NSScreen.screens.first,
+              MenuBarRegion.region(for: toggle) != nil else { return nil }
+        return MenuBarRegion.boundary(chevron: frame, top: primary.frame.maxY)
     }
 
     private func finishFolding(at edge: Boundary?) {
         folding = false
-        guard trusted, edge?.safeToFold == true else {
+        guard trusted, edge?.safeToFold == true, aligned else {
+            layout.folded = false
+            save()
             arrange()
             warning = "The menu bar controls are out of reach. Choose Restore Controls or Show Tray here."
             return
         }
-        let largestWidth = NSScreen.screens.map { $0.frame.width }.max() ?? 0
         generation += 1
-        divider.button?.image = nil
-        divider.length = max(10_000, largestWidth + 1_000)
         folded = true
-        layout.folded = true
-        save()
-        restoreOnClose = false
+        restoreSpacer()
     }
 
     @objc func hideLeftSide() {
@@ -215,13 +208,12 @@ final class BarController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
 
     func done() {
         guard !moving else { return }
-        if pane == .layout { restoreOnClose = trusted && correctlyPlaced }
         editor?.close()
+        if pane == .layout && correctlyPlaced { hideLeftSide() }
     }
 
     @objc func keepVisible() {
         guard !moving else { return }
-        restoreOnClose = false
         showOriginals()
         layout.folded = false
         save()
@@ -232,73 +224,44 @@ final class BarController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
 
     @objc private func statusClick() {
         let event = NSApp.currentEvent
-        let dismissed = dismissClick
-        dismissClick = nil
         if event?.type == .rightMouseUp || event?.modifierFlags.contains(.control) == true {
             closeTray()
             showMenu()
-        } else if let dismissed, let event, event.timestamp - dismissed < 0.6 {
-            // A transient popover can close on mouse-down before this mouse-up.
-            return
         } else { toggleTray() }
     }
 
-    private func closeTray() {
-        popover.performClose(nil)
-        trayPanel?.orderOut(nil)
+    func closeTray() {
+        guard let panel = trayPanel else { return }
         trayPanel = nil
-        if editor == nil { captureTask?.cancel() }
+        panel.close()
+        updateArrow(open: false)
+        if editor == nil && !folding { captureTask?.cancel() }
     }
 
     @objc func toggleTray() {
-        if popover.isShown || trayPanel?.isVisible == true { closeTray() }
+        if trayPanel != nil { closeTray() }
         else { showTray() }
     }
 
-    func showTray() {
-        guard !moving, !popover.isShown, trayPanel?.isVisible != true else { return }
+    private func toggleTrayFromKeyboard() {
+        if trayPanel != nil { closeTray() }
+        else { showTray(keyboard: true) }
+    }
+
+    func showTray(keyboard: Bool = false) {
+        guard !moving, !acting, !folding, trayPanel == nil else { return }
         guard Access.granted else {
             refresh()
             arrange()
             return
         }
-        refresh()
-        let content = NSHostingController(rootView: RowView(bar: self))
-        content.sizingOptions = [.preferredContentSize]
-        if let button = toggle.button, MenuBarRegion.region(for: toggle) != nil {
-            popover.contentViewController = content
-            popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
-            if popover.isShown { updateArrow(open: true); return }
-            popover.contentViewController = nil
-        }
-        // The shortcut and window remain usable without an on-screen anchor.
-        let panel = NSPanel(contentRect: .zero, styleMask: [.titled, .closable, .utilityWindow],
-                            backing: .buffered, defer: false)
-        panel.title = "Extension tray"
-        panel.isReleasedWhenClosed = false
-        panel.isFloatingPanel = true
-        panel.collectionBehavior = [.moveToActiveSpace]
-        panel.contentViewController = content
-        panel.setContentSize(content.view.fittingSize)
-        if let screen = editor?.screen ?? NSScreen.main {
-            panel.setFrameTopLeftPoint(CGPoint(x: screen.visibleFrame.maxX - panel.frame.width - 12,
-                                               y: screen.visibleFrame.maxY - 6))
-        }
+        let anchor = MenuBarRegion.region(for: toggle) == nil ? nil : toggle.button?.window
+        guard let screen = anchor?.screen ?? editor?.screen ?? NSScreen.main else { return }
+        let panel = TrayPanel(bar: self, screen: screen, anchor: anchor?.frame)
         trayPanel = panel
-        NSApp.activate()
-        panel.makeKeyAndOrderFront(nil)
-    }
-
-    func popoverWillClose(_ notification: Notification) {
-        guard let event = NSApp.currentEvent, event.type == .leftMouseDown,
-              let window = toggle.button?.window, window.frame.contains(NSEvent.mouseLocation) else { return }
-        dismissClick = event.timestamp
-    }
-
-    func popoverDidClose(_ notification: Notification) {
-        updateArrow(open: false)
-        popover.contentViewController = nil
-        if editor == nil { captureTask?.cancel() }
+        panel.present(keyboard: keyboard)
+        updateArrow(open: true)
+        refresh()
     }
 
     private func showMenu() {
@@ -331,16 +294,8 @@ final class BarController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         guard !moving else { return }
         closeTray()
         shortcuts.cancel()
-        if name == .layout {
-            if folded || folding {
-                restoreOnClose = true
-                showOriginals()
-            }
-            rescanSoon()
-        } else if pane == .layout && editor != nil && restoreOnClose && !folded {
-            hideLeftSide()
-        }
-        if name != .layout { captureTask?.cancel() }
+        if name == .layout { rescanSoon() }
+        else if !folding { captureTask?.cancel() }
         pane = name
         if editor == nil {
             let window = makeEditorWindow()
@@ -374,7 +329,7 @@ final class BarController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     func windowShouldClose(_ sender: NSWindow) -> Bool { !moving }
     func windowDidBecomeKey(_ notification: Notification) {
         login.refresh()
-        if !trusted || trusted != Access.granted { refresh() }
+        if pane == .layout || !trusted || trusted != Access.granted { refresh() }
     }
     func windowDidResignKey(_ notification: Notification) { shortcuts.cancel() }
 
@@ -382,9 +337,7 @@ final class BarController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         guard let window = notification.object as? NSWindow, window === editor else { return }
         shortcuts.cancel()
         editor = nil
-        captureTask?.cancel()
-        if !folded && !folding && restoreOnClose && trusted { hideLeftSide() }
-        restoreOnClose = false
+        if !folding { captureTask?.cancel() }
     }
 
     private func observeChanges() {
@@ -411,8 +364,8 @@ final class BarController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
 
     @objc private func controlMoved(_ notification: Notification) {
         guard let window = notification.object as? NSWindow,
-              window === divider.button?.window || window === toggle.button?.window else { return }
-        guard !moving && !folded && !folding else { return }
+              window === toggle.button?.window || window === spacer?.button?.window else { return }
+        guard !moving && !folding else { return }
         rescanSoon()
     }
 
@@ -422,6 +375,7 @@ final class BarController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     }
 
     @objc private func displayChanged(_ notification: Notification) {
+        closeTray()
         if folded {
             showOriginals()
             folding = true
@@ -445,6 +399,7 @@ final class BarController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         let allowed = Access.granted
         if trusted != allowed { trusted = allowed }
         guard allowed else {
+            closeTray()
             if folded || folding { showOriginals() }
             if !items.isEmpty { items = [] }
             iconCache.removeAll()
@@ -459,7 +414,7 @@ final class BarController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         }
         scanning = true
         let epoch = generation
-        let apps = ExtrasScanner.owners()
+        let apps = owners()
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             let batch = ExtrasScanner.scan(apps)
             DispatchQueue.main.async { self?.receive(batch, epoch: epoch) }
@@ -472,35 +427,28 @@ final class BarController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         scanAgain = false
         guard !moving else { return }
         guard Access.granted, generation == epoch else { refresh(); return }
-        let running = ExtrasScanner.owners()
+        let running = owners()
         let updated = layout.reconcile(batch, previous: items, running: running)
         if updated != items { items = updated }
         let live = Set(items.map(\.owner))
         iconCache = iconCache.filter { live.contains($0.key) }
-        refreshArtwork()
         let edge = boundary()
-        if folded, let frame = toggle.button?.window?.frame, let screen = toggle.button?.window?.screen,
-           let primary = NSScreen.screens.first {
-            // A new app can start left of an already expanded spacer. Only
-            // classify unambiguous offscreen arrivals, never an existing slot
-            // whose coordinates are transiently missing while the tray is open.
-            let newcomers = items.filter { extra in
-                guard let center = extra.center, !layout.inRow(extra.id) else { return false }
-                return center.x < screen.frame.minX &&
-                    !NSScreen.screens.contains { $0.frame.contains(CGPoint(x: center.x, y: primary.frame.maxY - center.y)) }
+        if folded, !acting, let spacer, spacer.length > 1, let edge {
+            guard aligned else { failOpen(); return }
+            // Never classify a temporary reveal or a missing AX position as a move.
+            let windows = StatusWindow.visible()
+            let measured = items.filter { item in
+                guard let center = item.center, let primary = NSScreen.screens.first else { return false }
+                let point = CGPoint(x: center.x, y: primary.frame.maxY - center.y)
+                return StatusWindow.match(item, in: windows) != nil ||
+                    !NSScreen.screens.contains { $0.frame.contains(point) }
             }
-            if !newcomers.isEmpty {
-                let anchor = Boundary(
-                    divider: CGPoint(x: screen.frame.minX, y: primary.frame.maxY - frame.midY),
-                    toggle: CGPoint(x: frame.midX, y: primary.frame.maxY - frame.midY),
-                    tolerance: NSStatusBar.system.thickness * 0.8
-                )
-                layout.measure(newcomers, at: anchor)
-                save()
-            }
+            var candidate = layout
+            candidate.measure(measured, at: edge)
+            if candidate != layout { layout = candidate; save() }
         }
         if !folded {
-            let ready = edge?.safeToFold == true
+            let ready = edge?.safeToFold == true && aligned
             if checkControlsOnLaunch && !repeatScan {
                 checkControlsOnLaunch = false
                 if !ready && !folding && editor == nil { arrange() }
@@ -516,14 +464,23 @@ final class BarController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             if let edge, ready {
                 var candidate = layout
                 candidate.measure(items, at: edge)
+                candidate.rememberPositions(items, at: edge)
                 if candidate != layout {
                     layout = candidate
                     save()
                 }
             }
         }
-        if repeatScan { refresh() }
-        else if folding { finishFolding(at: edge) }
+        if repeatScan { refresh(); return }
+        refreshArtwork()
+        if folding {
+            let pending = captureTask
+            Task { @MainActor in
+                await pending?.value
+                guard folding, epoch == generation, !scanning, pending?.isCancelled != true else { return }
+                finishFolding(at: boundary())
+            }
+        }
     }
 
     private func save() {
@@ -532,21 +489,17 @@ final class BarController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         }
     }
 
-    func move(_ item: Extra, to index: Int) {
-        layout.move(item.id, to: index, among: items)
-        save()
-    }
-
-    func nativeOrder() {
-        layout.followMenuBar()
-        save()
-    }
-
     func forget(_ item: Extra) {
         guard !item.available else { return }
         items.removeAll { $0.id == item.id }
         layout.forget(item.id)
         save()
+    }
+
+    func openRecordingSettings() {
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture") {
+            NSWorkspace.shared.open(url)
+        }
     }
 
     func setMenuBarIcons(_ enabled: Bool) {
@@ -558,6 +511,7 @@ final class BarController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
 
     private func refreshArtwork() {
         captureTask?.cancel()
+        captureTask = nil
         needsRecordingAccess = useMenuBarIcons && !CGPreflightScreenCaptureAccess()
         guard useMenuBarIcons, !needsRecordingAccess, Access.granted else {
             artwork = MenuBarArtwork()
@@ -565,18 +519,21 @@ final class BarController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         }
         artwork.retain(items)
         let arranging = pane == .layout && editor?.isVisible == true
-        guard arranging || popover.isShown || trayPanel?.isVisible == true else { return }
-        let targets = arranging ? items : row
-        captureTask = Task { [artwork] in
-            var updated = artwork
-            await updated.update(targets)
-            guard !Task.isCancelled, Access.granted, CGPreflightScreenCaptureAccess() else { return }
-            self.artwork = updated
+        guard folding || arranging || trayPanel?.isVisible == true else { return }
+        let targets = arranging && !folding ? items : row
+        // A refresh can interrupt a batch. Keep each validated icon as it arrives.
+        captureTask = Task { [weak self] in
+            await MenuBarArtwork.update(targets) { image, item in
+                self?.artwork.store(image, for: item) ?? false
+            }
         }
     }
 
     func image(for item: Extra) -> NSImage? {
         if let image = artwork.image(for: item) { return image }
+        if let identifier = item.statusIdentifier, identifier.hasPrefix("com.apple.menuextra.") {
+            return Artwork.systemFallback(identifier)
+        }
         let owner = item.owner
         if let image = iconCache[owner] { return image }
         guard let app = NSRunningApplication(processIdentifier: owner.pid) else { return nil }
@@ -596,22 +553,99 @@ final class BarController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
 
     func open(_ item: Extra, contextMenu: Bool = false) {
         guard !acting, !moving else { return }
-        guard Access.granted, ExtrasScanner.owners().contains(item.owner) else {
+        closeTray()
+        guard Access.granted, layout.inRow(item.id), owners().contains(item.owner) else {
+            arrange()
             warning = "This item changed. Refresh and try again."
-            refresh()
             return
         }
         acting = true
         warning = nil
-        closeTray()
-        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            let result = ExtrasScanner.open(item, contextMenu: contextMenu)
-            DispatchQueue.main.async { self?.complete(result, for: item) }
+        let epoch = generation
+        let wasFolded = folded
+        // Retract the spacer for the click instead of moving the user's originals twice.
+        if wasFolded {
+            rehide?.cancel()
+            spacer?.length = 1
+        }
+        Task { @MainActor in
+            if wasFolded { try? await Task.sleep(for: .milliseconds(200)) }
+            guard epoch == generation, Access.granted, owners().contains(item.owner) else {
+                acting = false
+                if wasFolded && epoch == generation { restoreSpacer() }
+                refresh()
+                return
+            }
+            let before = StatusWindow.interfaces(for: item.owner)
+            let result = await Task.detached {
+                ExtrasScanner.open(item, contextMenu: contextMenu)
+            }.value
+            acting = false
+            guard epoch == generation else { return }
+            if wasFolded {
+                rehide = Task { @MainActor in
+                    // Let the menu appear and keep its anchor in place while the user interacts.
+                    let deadline = ContinuousClock.now + .seconds(60)
+                    repeat {
+                        try? await Task.sleep(for: .milliseconds(450))
+                        guard !Task.isCancelled, generation == epoch, folded else { return }
+                    } while (ContinuousClock.now < deadline && !StatusWindow.interfaces(for: item.owner).isSubset(of: before))
+                        || CGEventSource.buttonState(.combinedSessionState, button: .left)
+                        || CGEventSource.buttonState(.combinedSessionState, button: .right)
+                    restoreSpacer()
+                }
+            }
+            complete(result, for: item)
+        }
+    }
+
+    private var aligned: Bool {
+        guard let blank = spacer?.button?.window, let arrow = toggle.button?.window else { return false }
+        return MenuBarRegion.adjacent(spacer: blank.frame, chevron: arrow.frame)
+    }
+
+    private func failOpen() {
+        showOriginals()
+        layout.folded = false
+        save()
+        warning = "The chevron moved out of position. Choose Restore Controls."
+        rescanSoon()
+    }
+
+    private func restoreSpacer() {
+        guard folded, Access.granted, aligned, boundary() != nil, let spacer else { failOpen(); return }
+        let largestWidth = NSScreen.screens.map { $0.frame.width }.max() ?? 0
+        spacer.length = max(10_000, largestWidth + 1_000)
+        let epoch = generation
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(250))
+            guard epoch == generation, folded, spacer.length > 1 else { return }
+            guard Access.granted, aligned, boundary() != nil,
+                  let frame = spacer.button?.window?.frame, frame.width >= largestWidth else {
+                failOpen()
+                return
+            }
+            layout.folded = true
+            save()
+        }
+    }
+
+    func watchMenuBar() async {
+        guard editor != nil else { return }
+        var previous = StatusWindow.visible()
+        while !Task.isCancelled {
+            do { try await Task.sleep(for: .milliseconds(750)) } catch { return }
+            guard editor?.isVisible == true, pane == .layout, !moving, !acting,
+                  !folding, !scanning, ExtrasScanner.inputSettled else { continue }
+            let current = StatusWindow.visible()
+            if current != previous {
+                previous = current
+                refresh()
+            }
         }
     }
 
     private func complete(_ result: ExtrasScanner.Outcome, for item: Extra) {
-        acting = false
         switch result {
         case .opened: break
         case .uncertain:
@@ -665,16 +699,23 @@ extension BarController: SPUStandardUserDriverDelegate {
 }
 
 extension BarController {
-    /// Only the layout window can request a move. Tray order is local.
-    /// Visible items always reflect the positions reported by macOS.
+    /// Resolve both rows against the real menu bar before committing a drop.
     func transfer(_ item: Extra, hidden: Bool, index: Int? = nil) {
-        guard pane == .layout, editor?.isVisible == true, !folded, !folding, !moving, !acting,
-              trusted, let live = items.first(where: { $0.id == item.id && $0.owner == item.owner }) else { return }
+        guard pane == .layout, editor?.isVisible == true, !moving else { return }
+        guard !folding, !acting, trusted else {
+            warning = trusted ? "Wait for the menu bar to settle, then try again." : "Check Accessibility access."
+            return
+        }
+        guard let live = items.first(where: { $0.id == item.id && $0.owner == item.owner }) else {
+            warning = MoveResult.missing.message
+            refresh()
+            return
+        }
+        moveLog.notice("Move requested hidden=\(hidden) index=\(index ?? -1)")
         let wasHidden = layout.inRow(item.id)
         let entries = hidden ? row : otherItems
         if wasHidden == hidden {
             guard let index, entries.indices.contains(index), entries[index].id != item.id else { return }
-            if hidden { move(live, to: index); return }
         }
         warning = nil
         guard live.available else {
@@ -682,16 +723,20 @@ extension BarController {
             refresh()
             return
         }
-        let slot = hidden ? nil : index.map { VisibleSlot(in: entries, excluding: item.id, index: $0) }
+        let slot = index.map { VisibleSlot(in: entries, excluding: item.id, index: $0) }
         // An existing background scan may still describe the old placement.
+        let refold = folded
+        if refold { showOriginals() }
         generation += 1
         moving = true
         Task { @MainActor in
             defer {
                 moving = false
+                if refold && Access.granted { folding = true }
                 refresh()
             }
-            let owners = Array(Set([live.owner] + (slot?.neighbours.map(\.owner) ?? [])))
+            if refold { try? await Task.sleep(for: .milliseconds(220)) }
+            let affectedOwners = Array(Set([live.owner] + (slot?.neighbours.map(\.owner) ?? [])))
             var result = MoveResult.busy
             var attempts = MoveCheck()
             while attempts.beginAttempt() {
@@ -699,28 +744,42 @@ extension BarController {
                     try? await Task.sleep(for: .milliseconds(40))
                 }
                 guard pane == .layout, editor?.isKeyWindow == true, ExtrasScanner.inputSettled else {
+                    moveLog.error("Editor lost focus or input still active")
                     warning = MoveResult.busy.message
                     return
                 }
-                guard Access.granted, ExtrasScanner.owners().contains(live.owner),
-                      let edge = boundary(), edge.safeToFold, let frame = divider.button?.window,
-                      let area = MenuBarRegion.region(for: divider), let screen = NSScreen.screens.first else {
-                    warning = "Check Accessibility and the menu bar controls, then try again."
+                guard Access.granted else {
+                    moveLog.error("Accessibility unavailable")
+                    warning = "Allow Accessibility for this copy of Menubar Extension."
                     return
                 }
-                let width = frame.frame.width
-                let id = Int64(frame.windowNumber)
+                guard owners().contains(live.owner) else {
+                    moveLog.error("Icon owner changed")
+                    warning = MoveResult.missing.message
+                    return
+                }
+                let area = MenuBarRegion.region(for: toggle)
+                guard aligned, let area, let edge = boundary(), edge.safeToFold,
+                      let frame = toggle.button?.window, let screen = NSScreen.screens.first else {
+                    moveLog.error("Chevron unavailable")
+                    warning = "The chevron is out of reach. Click Restore Controls."
+                    return
+                }
+                let target = hidden ? (spacer?.button?.window ?? frame) : frame
+                let endX = hidden ? target.frame.minX : target.frame.maxX
+                let id = Int64(target.windowNumber)
                 let strip = CGRect(x: area.strip.minX, y: screen.frame.maxY - area.strip.maxY,
                                    width: area.strip.width, height: area.strip.height)
-                let outside = CGPoint(x: (NSScreen.screens.map { $0.frame.maxX }.max() ?? screen.frame.maxX) + 100, y: -100)
-                result = await Task.detached {
-                    ExtrasScanner.move(live, hidden: hidden, at: edge, dividerWidth: width,
-                                       dividerID: id, visibleStrip: strip, slot: slot, outside: outside)
+                let delivery = await Task.detached {
+                    ExtrasScanner.move(live, hidden: hidden, at: edge, destinationX: endX,
+                                       dividerID: id, visibleStrip: strip, slot: slot)
                 }.value
+                moveLog.notice("Move result=\(String(describing: delivery), privacy: .public)")
+                result = delivery
                 // Wait for delayed AX updates before considering another drag.
                 for poll in 0..<(result == .sent ? 3 : 1) {
                     try? await Task.sleep(for: .milliseconds(poll == 0 ? 200 : 150))
-                    let observed = await Task.detached { ExtrasScanner.scan(owners) }.value
+                    let observed = await Task.detached { ExtrasScanner.scan(affectedOwners) }.value
                     guard let current = observed.first(where: { $0.id == live.id && $0.owner == live.owner }),
                           let edge = boundary(), edge.safeToFold, Access.granted else {
                         result = .missing
@@ -729,14 +788,14 @@ extension BarController {
                     guard MoveCheck.confirmed(current, hidden: hidden, slot: slot, observed: observed, edge: edge)
                     else { continue }
                     if let i = items.firstIndex(where: { $0.id == live.id }) { items[i] = current }
+                    moveLog.notice("Position confirmed")
                     layout.measure([current], at: edge)
-                    if hidden { layout.move(item.id, to: index ?? max(0, row.count - 1), among: items) }
                     save()
                     return
                 }
-                if result == .deliveryFailed || result == .unavailable { break }
+                if delivery == .deliveryFailed || delivery == .unavailable || delivery == .offscreen { break }
             }
-            if wasHidden { restoreOnClose = false }
+            moveLog.error("Position not confirmed")
             warning = "\(item.title) — \(result.message)"
         }
     }
