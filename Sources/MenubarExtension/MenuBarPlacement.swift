@@ -26,18 +26,6 @@ struct MenuBarRegion: Equatable, Sendable {
             && strip.minY <= rect.midY && rect.midY < strip.maxY
     }
 
-    func acceptsDrop(_ point: CGPoint) -> Bool {
-        display.contains(point) && point.y <= strip.minY - 12
-    }
-
-    func statusFrame(at center: CGPoint, primaryTop: CGFloat) -> CGRect? {
-        let point = CGPoint(x: center.x, y: primaryTop - center.y)
-        guard strip.contains(point) else { return nil }
-        let size = min(22, strip.height)
-        let frame = CGRect(x: point.x - size / 2, y: strip.midY - size / 2, width: size, height: size)
-        return contains(frame) ? frame : nil
-    }
-
     // Leave space for a few icons to the left of the marker on a notched display.
     var dividerOffset: Int { min(440, max(1, Int(strip.width * 0.72))) }
 

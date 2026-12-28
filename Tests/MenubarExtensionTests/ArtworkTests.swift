@@ -21,7 +21,7 @@ final class ArtworkTests: XCTestCase {
 
 
 extension ArtworkTests {
-    func testNativeTrayUsesTwoRowsAndGrowsForNames() async {
+    func testNativeTrayUsesCompactIconRowsEvenAfterAnUpgrade() async {
         await MainActor.run {
             _ = NSApplication.shared
             let owner = Owner(key: "sample", pid: 2_000_000, name: "Sample")
@@ -34,14 +34,13 @@ extension ArtworkTests {
             let bar = BarController(login: .preview, initialItems: items, initialLayout: layout)
             let original = UserDefaults.standard.object(forKey: "showNames")
             defer { UserDefaults.standard.set(original, forKey: "showNames") }
-            bar.names = false
+            UserDefaults.standard.set(true, forKey: "showNames")
+            let upgraded = BarController(login: .preview, initialItems: items, initialLayout: layout)
             let compact = NSHostingView(rootView: RowView(bar: bar)).fittingSize
             XCTAssertEqual(compact.width, 220, accuracy: 2)
             XCTAssertEqual(compact.height, 116, accuracy: 2)
-            bar.names = true
-            let labeled = NSHostingView(rootView: RowView(bar: bar)).fittingSize
-            XCTAssertGreaterThan(labeled.width, compact.width)
-            XCTAssertGreaterThan(labeled.height, compact.height)
+            let saved = NSHostingView(rootView: RowView(bar: upgraded)).fittingSize
+            XCTAssertEqual(saved, compact)
         }
     }
 }

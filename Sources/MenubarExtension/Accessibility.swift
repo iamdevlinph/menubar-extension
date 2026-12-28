@@ -207,22 +207,66 @@ struct StatusWindow: Equatable, Sendable {
     }
 }
 
+/// The insertion index is measured after taking the dragged item out.
+struct VisibleSlot: Sendable {
+    let left: Extra?
+    let right: Extra?
+    var neighbours: [Extra] { [left, right].compactMap { $0 } }
+
+    init(in entries: [Extra], excluding id: String, index: Int) {
+        let remaining = entries.filter { $0.id != id }
+        let i = min(max(index, 0), remaining.count)
+        left = i > 0 ? remaining[i - 1] : nil
+        right = i < remaining.count ? remaining[i] : nil
+    }
+
+    func contains(_ item: Extra, in observed: [Extra], at edge: Boundary) -> Bool {
+        guard let x = item.center?.x, edge.isLeft(item.center) == false else { return false }
+        for anchor in neighbours {
+            guard let found = observed.first(where: { $0.id == anchor.id && $0.owner == anchor.owner }),
+                  let center = found.center, edge.isLeft(center) == false,
+                  anchor.id == left?.id ? center.x < x : center.x > x else { return false }
+        }
+        return true
+    }
+}
+
 extension ExtrasScanner {
     /// Only address a live, unambiguous extra. Resolve it again after the
     /// collapsed group has finished expanding and target the real divider edge.
     static func move(_ item: Extra, hidden: Bool, at edge: Boundary, dividerWidth: CGFloat,
-                     dividerID: Int64, visibleStrip: CGRect) -> Bool {
+                     dividerID: Int64, visibleStrip: CGRect, slot: VisibleSlot?) -> Bool {
         guard Access.granted, edge.safeToFold,
               let current = targets(for: item.owner).first(where: { $0.item.id == item.id }),
               let start = current.item.center, let side = edge.isLeft(start) else { return false }
-        if side == hidden { return true }
+        if side == hidden && slot == nil { return false }
+        let windows = StatusWindow.visible()
         guard visibleStrip.contains(start),
-              let window = StatusWindow.match(current.item, in: StatusWindow.visible()),
+              let window = StatusWindow.match(current.item, in: windows),
               let source = CGEventSource(stateID: .hidSystemState),
               !CGEventSource.buttonState(.combinedSessionState, button: .left) else { return false }
         let distance = max(1, dividerWidth / 2 - 1)
-        let end = CGPoint(x: edge.divider.x + (hidden ? -distance : distance), y: edge.divider.y)
-        guard visibleStrip.contains(end), dividerID > 0 else { return false }
+        var end = CGPoint(x: edge.divider.x + (hidden ? -distance : distance), y: edge.divider.y)
+        var destination = dividerID
+        if let slot, !slot.neighbours.isEmpty {
+            // Status windows may have moved since the editor was opened.
+            // Prefer the trailing edge of the previous item, or use the
+            // leading edge of the next one if the previous one is unavailable.
+            for anchor in slot.neighbours where anchor.available {
+                guard let live = targets(for: anchor.owner).first(where: { $0.item.id == anchor.id }),
+                      edge.isLeft(live.item.center) == false,
+                      let target = StatusWindow.match(live.item, in: windows),
+                      target.id != window.id, target.rect.width >= 6 else { continue }
+                let x = anchor.id == slot.left?.id ? target.rect.maxX - 2 : target.rect.minX + 2
+                let point = CGPoint(x: x, y: target.rect.midY)
+                guard visibleStrip.contains(point) else { continue }
+                destination = target.id
+                end = point
+                break
+            }
+            if destination == dividerID && slot.left != nil { return false }
+        }
+        guard visibleStrip.contains(end), destination > 0 else { return false }
         let steps = 8
         let events: [CGEvent] = (0...(steps + 1)).compactMap { index in
             let type: CGEventType = index == 0 ? .leftMouseDown : (index > steps ? .leftMouseUp : .leftMouseDragged)
@@ -230,7 +274,7 @@ extension ExtrasScanner {
             let p = CGPoint(x: start.x + (end.x - start.x) * t, y: start.y + (end.y - start.y) * t)
             guard let event = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: p,
                                       mouseButton: .left) else { return nil }
-            let target = type == .leftMouseUp ? dividerID : window.id
+            let target = type == .leftMouseUp ? destination : window.id
             event.flags = type == .leftMouseUp ? [] : .maskCommand
             event.setIntegerValueField(.eventTargetUnixProcessID, value: Int64(window.pid))
             event.setIntegerValueField(.mouseEventWindowUnderMousePointer, value: target)

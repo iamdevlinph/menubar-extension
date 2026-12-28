@@ -5,48 +5,16 @@ struct LayoutView: View {
     @ObservedObject var bar: BarController
 
     var body: some View {
-        VStack(spacing: 15) {
+        VStack(spacing: 14) {
             Picker("View", selection: Binding(get: { bar.pane }, set: { bar.select($0) })) {
-                Label("Arrange Icons", systemImage: "square.grid.2x2").tag(Pane.layout)
-                Label("Settings", systemImage: "gearshape").tag(Pane.settings)
-                Label("About", systemImage: "info.circle").tag(Pane.about)
+                ForEach(Pane.allCases, id: \.self) { pane in Text(pane.rawValue).tag(pane) }
             }
             .labelsHidden().pickerStyle(.segmented).fixedSize()
             .disabled(bar.moving)
             switch bar.pane {
             case .layout:
                 if bar.trusted {
-                    VStack(spacing: 5) {
-                        if bar.optionDragEnabled {
-                            Text("Hold ⌥ Option and drag an icon down from the top of your screen.")
-                                .font(.headline)
-                        }
-                        Text("Or click an icon below to switch groups. Drag to reorder the tray.")
-                            .font(.callout).foregroundStyle(.secondary)
-                        HStack {
-                            Button("Show Tray") { bar.showTray() }
-                            Button("Restore Controls") { bar.restoreControls() }
-                                .help("Move this app’s arrow and divider near the clock. Review the groups before clicking Done.")
-                            Menu("More") {
-                                Button("Use Menu Bar Order") { bar.nativeOrder() }.disabled(bar.layout.order.isEmpty)
-                                Button("Quit Menubar Extension") { bar.quit() }
-                            }.fixedSize()
-                        }.disabled(bar.moving || bar.folding)
-                    }
-                    IconBoard(bar: bar, editing: true)
-                    HStack(spacing: 10) {
-                        Button("Refresh") { bar.manualRefresh() }.disabled(bar.scanning)
-                        if bar.moving { ProgressView().controlSize(.small) }
-                        Spacer()
-                        Button("Keep Visible") { bar.keepVisible() }
-                            .help("Leave all original icons visible")
-                        Button("Done") { bar.done() }.keyboardShortcut(.defaultAction)
-                            .disabled(!bar.correctlyPlaced || bar.folding)
-                    }.disabled(bar.moving)
-                    if !bar.correctlyPlaced && !bar.scanning && !bar.moving {
-                        Text("Can’t see the arrow? Use Restore Controls to place both controls near the clock.")
-                            .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                    }
+                    EditorPane(bar: bar)
                 } else {
                     VStack(spacing: 13) {
                         Image(systemName: "accessibility").font(.system(size: 44)).foregroundStyle(Color.accentColor)
@@ -61,14 +29,61 @@ struct LayoutView: View {
                     }.frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             case .settings:
-                SettingsPane(bar: bar, shortcut: bar.shortcuts, login: bar.login)
+                SettingsPane(bar: bar, shortcut: bar.shortcuts, login: bar.login).frame(maxWidth: 560)
             case .about:
                 AboutView(updates: bar.updates)
             }
-            if let message = bar.warning, bar.pane != .about {
+            if let message = bar.warning, bar.pane == .settings {
                 Text(message).font(.callout).fixedSize(horizontal: false, vertical: true)
             }
-        }.padding(20).frame(minWidth: 490, minHeight: 380)
+        }.padding(.horizontal, 24).padding(.vertical, 16)
+            .frame(minWidth: 560, maxWidth: .infinity, minHeight: 330, maxHeight: .infinity)
+    }
+}
+
+@MainActor
+private struct EditorPane: View {
+    @ObservedObject var bar: BarController
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Group {
+                if bar.moving {
+                    Text("Checking the new position…")
+                } else if let message = bar.warning {
+                    Text(message)
+                } else if !bar.correctlyPlaced && !bar.scanning {
+                    Text("Can’t see the arrow? Restore Controls moves it closer to the clock.")
+                } else {
+                    Text("Drag icons between rows or left and right to reorder them.")
+                }
+            }
+            .foregroundStyle(.secondary)
+            .lineLimit(2).help(bar.warning ?? "")
+            .frame(minHeight: 30, alignment: .leading)
+            LayoutRows(bar: bar)
+            Spacer(minLength: 0)
+            HStack(spacing: 10) {
+                Button { bar.manualRefresh() } label: {
+                    Label("Refresh", systemImage: "arrow.clockwise").labelStyle(.iconOnly)
+                }
+                .help("Refresh icons").disabled(bar.scanning)
+                Menu("More") {
+                    Button("Restore Controls") { bar.restoreControls() }
+                    Button("Use Menu Bar Order") { bar.nativeOrder() }.disabled(bar.layout.order.isEmpty)
+                    Button("Keep Visible") { bar.keepVisible() }
+                    Divider()
+                    Button("Quit Menubar Extension") { bar.quit() }
+                }.fixedSize()
+                if !bar.correctlyPlaced && !bar.scanning && !bar.moving {
+                    Button("Restore Controls") { bar.restoreControls() }
+                }
+                Spacer()
+                Button("Show Tray") { bar.showTray() }
+                Button("Done") { bar.done() }.keyboardShortcut(.defaultAction)
+                    .disabled(!bar.correctlyPlaced)
+            }.disabled(bar.moving || bar.folding)
+        }
     }
 }
 
@@ -103,8 +118,6 @@ private struct SettingsPane: View {
                 if login.requiresApproval {
                     Button("Allow in Login Items…") { login.openLoginItems() }
                 }
-                Toggle("Show names in the tray", isOn: $bar.names)
-                Toggle("Option-drag from the menu bar", isOn: $bar.optionDragEnabled)
                 if bar.updates.isConfigured {
                     Toggle("Automatically check for and install updates",
                            isOn: Binding(get: { bar.automaticallyUpdates }, set: { bar.setAutomaticUpdates($0) }))

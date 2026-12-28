@@ -15,7 +15,7 @@ struct MenubarExtension {
     }
 }
 
-enum Pane: String, CaseIterable { case layout = "Arrange Icons", settings = "Settings", about = "About" }
+enum Pane: String, CaseIterable { case layout = "Menu Bar Layout", settings = "Settings", about = "About" }
 
 @MainActor
 final class BarController: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPopoverDelegate, ObservableObject {
@@ -24,9 +24,7 @@ final class BarController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     private var divider: NSStatusItem!
     private let popover = NSPopover()
     private var editor: NSWindow?
-    private let optionDrag = OptionDrag()
     private var trayPanel: NSPanel?
-    private var revealAfterMove = false
     private var repositioned = false
     private var checkControlsOnLaunch = false
     private var deferred: DispatchWorkItem?
@@ -54,16 +52,6 @@ final class BarController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     @Published private(set) var automaticallyUpdates = false
     @Published private(set) var correctlyPlaced = false
     @Published private(set) var pane: Pane = .layout
-    @Published var optionDragEnabled = !UserDefaults.standard.bool(forKey: "optionDragDisabled") {
-        didSet {
-            UserDefaults.standard.set(!optionDragEnabled, forKey: "optionDragDisabled")
-            configureDrag()
-        }
-    }
-    @Published var names = UserDefaults.standard.bool(forKey: "showNames") {
-        didSet { UserDefaults.standard.set(names, forKey: "showNames") }
-    }
-
     var row: [Extra] { layout.row(from: items) }
     var otherItems: [Extra] { items.filter { !layout.inRow($0.id) } }
 
@@ -74,6 +62,17 @@ final class BarController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         layout = initialLayout
     }
 
+    #if DEBUG
+    // The preview uses sample owners and never installs menu bar items.
+    static func preview(items: [Extra], layout: BarCore.Layout, icons: [Owner: NSImage]) -> BarController {
+        let bar = BarController(login: .preview, initialItems: items, initialLayout: layout)
+        bar.iconCache = icons
+        bar.trusted = true
+        bar.correctlyPlaced = true
+        return bar
+    }
+    #endif
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         let loginLaunch = LoginItem.wasLaunchedAtLogin(NSAppleEventManager.shared().currentAppleEvent)
         checkControlsOnLaunch = !loginLaunch
@@ -82,7 +81,6 @@ final class BarController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         if let saved { layout = saved }
         installItems()
         observeChanges()
-        configureDrag()
         shortcuts.start { [weak self] in self?.toggleTray() }
         startUpdates()
         if !trusted || saved == nil {
@@ -100,7 +98,6 @@ final class BarController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
 
     func applicationWillTerminate(_ notification: Notification) {
         deferred?.cancel()
-        optionDrag.stop()
         shortcuts.stop()
         divider.length = NSStatusItem.squareLength
         NSWorkspace.shared.notificationCenter.removeObserver(self)
@@ -130,7 +127,7 @@ final class BarController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         divider.button?.target = self
         divider.button?.action = #selector(arrange)
         divider.button?.setAccessibilityLabel("Menubar Extension divider. Arrange menu bar items")
-        divider.button?.toolTip = "Command-drag menu bar icons to the left to hide them"
+        divider.button?.toolTip = "Open Menu Bar Layout"
         showOriginals()
         popover.behavior = .transient
         popover.animates = false
@@ -140,7 +137,6 @@ final class BarController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     func restoreControls() {
         guard !moving else { return }
         closeTray()
-        optionDrag.cancel()
         restoreOnClose = false
         repositioned = true
         checkControlsOnLaunch = false
@@ -167,7 +163,6 @@ final class BarController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
 
     private func showOriginals() {
         generation += 1
-        revealAfterMove = false
         folding = false
         divider.length = NSStatusItem.squareLength
         divider.button?.title = ""
@@ -193,7 +188,7 @@ final class BarController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         folding = false
         guard trusted, edge?.safeToFold == true else {
             arrange()
-            warning = "The menu bar controls are out of reach. Click Restore Controls or use Show Tray here."
+            warning = "The menu bar controls are out of reach. Choose Restore Controls or Show Tray here."
             return
         }
         let largestWidth = NSScreen.screens.map { $0.frame.width }.max() ?? 0
@@ -204,15 +199,11 @@ final class BarController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         layout.folded = true
         save()
         restoreOnClose = false
-        if revealAfterMove {
-            revealAfterMove = false
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in self?.showTray() }
-        }
     }
 
     @objc func hideLeftSide() {
         guard !folded, trusted, !folding, !moving else { return }
-        if !revealAfterMove { warning = nil }
+        warning = nil
         folding = true
         refresh()
     }
@@ -241,8 +232,7 @@ final class BarController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         if event?.type == .rightMouseUp || event?.modifierFlags.contains(.control) == true {
             closeTray()
             showMenu()
-        } else if event?.modifierFlags.contains(.option) == true { arrange() }
-        else if let dismissed, let event, event.timestamp - dismissed < 0.6 {
+        } else if let dismissed, let event, event.timestamp - dismissed < 0.6 {
             // A transient popover can close on mouse-down before this mouse-up.
             return
         } else { toggleTray() }
@@ -311,7 +301,7 @@ final class BarController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             menu.addItem(withTitle: title, action: action, keyEquivalent: key).target = self
         }
         add("Show Extension", #selector(toggleTray))
-        add("Arrange Icons…", #selector(arrange))
+        add("Menu Bar Layout…", #selector(arrange))
         if folded { add("Reveal Originals", #selector(keepVisible)) }
         else if trusted { add("Hide Left Side", #selector(hideLeftSide)) }
         add("Refresh Icons", #selector(manualRefresh))
@@ -345,26 +335,32 @@ final class BarController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         }
         pane = name
         if editor == nil {
-            let window = PreferencesWindow(
-                contentRect: NSRect(x: 0, y: 0, width: 570, height: 472),
-                styleMask: [.titled, .closable, .resizable, .miniaturizable],
-                backing: .buffered, defer: false
-            )
-            window.title = "Menubar Extension"
-            window.minSize = NSSize(width: 515, height: 430)
-            window.isReleasedWhenClosed = false
-            window.tabbingMode = .disallowed
-            window.collectionBehavior = [.moveToActiveSpace]
+            let window = makeEditorWindow()
             window.delegate = self
-            window.contentView = NSHostingView(rootView: LayoutView(bar: self))
             window.center()
-            window.setFrameAutosaveName("MenubarExtension.Preferences")
+            window.setFrameAutosaveName("MenubarExtension.Preferences.Rows")
             editor = window
         }
         login.refresh()
         NSApp.activate()
         editor?.deminiaturize(nil)
         editor?.makeKeyAndOrderFront(nil)
+    }
+
+    func makeEditorWindow() -> NSWindow {
+        let width = min(920, max(560, (NSScreen.main?.visibleFrame.width ?? 1024) - 64))
+        let window = PreferencesWindow(
+            contentRect: NSRect(x: 0, y: 0, width: width, height: 354),
+            styleMask: [.titled, .closable, .resizable, .miniaturizable],
+            backing: .buffered, defer: false
+        )
+        window.title = "Menubar Extension"
+        window.contentMinSize = NSSize(width: 560, height: 330)
+        window.isReleasedWhenClosed = false
+        window.tabbingMode = .disallowed
+        window.collectionBehavior = [.moveToActiveSpace]
+        window.contentView = NSHostingView(rootView: LayoutView(bar: self))
+        return window
     }
 
     func windowShouldClose(_ sender: NSWindow) -> Bool { !moving }
@@ -400,11 +396,6 @@ final class BarController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         )
     }
 
-    private func configureDrag() {
-        if trusted { optionDrag.start(self) }
-        else { optionDrag.stop() }
-    }
-
     @objc private func becameActive(_ notification: Notification) {
         if !trusted || trusted != Access.granted { refresh() }
     }
@@ -412,22 +403,16 @@ final class BarController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     @objc private func controlMoved(_ notification: Notification) {
         guard let window = notification.object as? NSWindow,
               window === divider.button?.window || window === toggle.button?.window else { return }
-        nativePositionChanged()
-    }
-
-    func nativePositionChanged() {
         guard !moving && !folded && !folding else { return }
         rescanSoon()
     }
 
     @objc private func systemChanged(_ notification: Notification) {
-        optionDrag.cancel()
         if notification.name == NSWorkspace.didWakeNotification { shortcuts.activate() }
         rescanSoon(delay: 1.1)
     }
 
     @objc private func displayChanged(_ notification: Notification) {
-        optionDrag.cancel()
         if folded {
             showOriginals()
             folding = true
@@ -449,10 +434,7 @@ final class BarController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
 
     func refresh() {
         let allowed = Access.granted
-        if trusted != allowed {
-            trusted = allowed
-            configureDrag()
-        }
+        if trusted != allowed { trusted = allowed }
         guard allowed else {
             if folded || folding { showOriginals() }
             if !items.isEmpty { items = [] }
@@ -643,14 +625,17 @@ extension BarController: SPUStandardUserDriverDelegate {
 }
 
 extension BarController {
-    /// Native placement and tray shortcuts are different states. A shortcut
-    /// gives access when macOS won't move the original and is visibly marked.
-    func transfer(_ item: Extra, hidden: Bool, index: Int? = nil,
-                  fromMenuBar: Bool = false, retry: Bool = false) {
-        guard trusted, !moving, !acting, !folding, items.contains(where: { $0.id == item.id && $0.owner == item.owner }),
-              layout.inRow(item.id) != hidden || (retry && hidden && layout.isShortcut(item.id)) else { return }
-        closeTray()
-        optionDrag.cancel()
+    /// Only the layout window can request a move. Tray order is local.
+    /// Visible items always reflect the positions reported by macOS.
+    func transfer(_ item: Extra, hidden: Bool, index: Int? = nil, retry: Bool = false) {
+        guard pane == .layout, editor?.isVisible == true, !folded, !folding, !moving, !acting,
+              trusted, let live = items.first(where: { $0.id == item.id && $0.owner == item.owner }) else { return }
+        let wasHidden = layout.inRow(item.id)
+        let entries = hidden ? row : otherItems
+        if wasHidden == hidden && !retry {
+            guard let index, entries.indices.contains(index), entries[index].id != item.id else { return }
+            if hidden { move(live, to: index); return }
+        }
         warning = nil
         if !hidden && layout.isShortcut(item.id) {
             layout.forget(item.id)
@@ -658,75 +643,71 @@ extension BarController {
             refresh()
             return
         }
-        let refold = folded
-        let previouslyEmpty = layout.hidden.isEmpty
+        guard live.available else {
+            warning = "\(item.title) is unavailable. Refresh to check again."
+            refresh()
+            return
+        }
+        let slot = hidden ? nil : index.map { VisibleSlot(in: entries, excluding: item.id, index: $0) }
         moving = true
-        showOriginals()
         Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(250))
-            guard Access.granted, ExtrasScanner.owners().contains(item.owner) else {
+            defer {
                 moving = false
-                warning = "This icon is no longer available. Refresh and try again."
-                if refold && Access.granted { hideLeftSide() } else { refresh() }
+                refresh()
+            }
+            guard Access.granted, ExtrasScanner.owners().contains(live.owner),
+                  let edge = boundary(), edge.safeToFold, let frame = divider.button?.window,
+                  let area = MenuBarRegion.region(for: divider), let screen = NSScreen.screens.first else {
+                warning = "Check Accessibility and the menu bar controls, then try again."
                 return
             }
-            if let edge = boundary(), let frame = divider.button?.window,
-               let area = MenuBarRegion.region(for: divider), let screen = NSScreen.screens.first {
-                let width = frame.frame.width
-                let id = Int64(frame.windowNumber)
-                let strip = CGRect(x: area.strip.minX, y: screen.frame.maxY - area.strip.maxY,
-                                   width: area.strip.width, height: area.strip.height)
-                let sent = await Task.detached {
-                    ExtrasScanner.move(item, hidden: hidden, at: edge, dividerWidth: width,
-                                       dividerID: id, visibleStrip: strip)
-                }.value
-                if sent { try? await Task.sleep(for: .milliseconds(250)) }
-            }
-            // WindowServer and AX can update several frames apart. Never send a
-            // second drag just because the first measurement was stale.
-            var current: Extra?
+            let width = frame.frame.width
+            let id = Int64(frame.windowNumber)
+            let strip = CGRect(x: area.strip.minX, y: screen.frame.maxY - area.strip.maxY,
+                               width: area.strip.width, height: area.strip.height)
+            let sent = await Task.detached {
+                ExtrasScanner.move(live, hidden: hidden, at: edge, dividerWidth: width,
+                                   dividerID: id, visibleStrip: strip, slot: slot)
+            }.value
+            if sent { try? await Task.sleep(for: .milliseconds(250)) }
+
+            // A late AX update should never trigger a second drag. Recheck
+            // both neighbours when a particular visible position was requested.
+            let owners = Array(Set([live.owner] + (slot?.neighbours.map(\.owner) ?? [])))
+            var observed: [Extra] = []
             var confirmed = false
-            for attempt in 0..<3 {
+            for attempt in 0..<(sent ? 3 : 1) {
                 if attempt > 0 { try? await Task.sleep(for: .milliseconds(180)) }
-                let observed = await Task.detached { ExtrasScanner.scan([item.owner]) }.value
-                current = observed.first { $0.id == item.id }
-                if let current, let edge = boundary(), edge.isLeft(current.center) == hidden {
+                observed = await Task.detached { ExtrasScanner.scan(owners) }.value
+                if let current = observed.first(where: { $0.id == item.id }), let edge = boundary(),
+                   edge.isLeft(current.center) == hidden,
+                   slot?.contains(current, in: observed, at: edge) ?? true {
                     confirmed = true
                     break
                 }
             }
-            moving = false
-            guard Access.granted, ExtrasScanner.owners().contains(item.owner), let current else {
+            guard Access.granted, ExtrasScanner.owners().contains(live.owner),
+                  let current = observed.first(where: { $0.id == item.id }), let edge = boundary() else {
                 warning = "Couldn’t find \(item.title) again. Refresh and try again."
-                if refold { hideLeftSide() } else { refresh() }
                 return
             }
             if let i = items.firstIndex(where: { $0.id == item.id }) { items[i] = current }
-            if confirmed, let edge = boundary() {
+            if confirmed || edge.isLeft(current.center) == hidden {
                 layout.measure([current], at: edge)
+                if !confirmed { warning = "macOS chose a different position for \(item.title)." }
             } else if hidden {
                 layout.addShortcut(current)
-                warning = "\(item.title) is in the tray as a shortcut. macOS didn’t confirm hiding the original."
-            } else {
+                warning = "\(item.title) is a tray shortcut. macOS didn’t confirm hiding the original."
+            } else if wasHidden {
                 restoreOnClose = false
-                arrange()
-                warning = "macOS couldn’t restore \(item.title) on its own. Choose Keep Visible to reveal the original icons."
+                warning = "macOS couldn’t restore \(item.title). Choose More → Keep Visible to reveal the originals."
+                return
+            } else {
+                warning = "macOS couldn’t move \(item.title) to that position."
                 return
             }
             if hidden && !retry { layout.move(item.id, to: index ?? max(0, row.count - 1), among: items) }
             save()
-            let editing = editor?.isVisible == true && pane == .layout
-            let foldNew = fromMenuBar && !editing && previouslyEmpty && confirmed
-            if (refold || foldNew) && boundary()?.safeToFold == true {
-                revealAfterMove = fromMenuBar
-                hideLeftSide()
-            } else {
-                refresh()
-                if fromMenuBar {
-                    if confirmed && !editing { arrange() }
-                    showTray()
-                }
-            }
         }
     }
 }

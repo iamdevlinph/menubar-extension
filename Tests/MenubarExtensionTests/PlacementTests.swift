@@ -18,31 +18,7 @@ final class PlacementTests: XCTestCase {
         XCTAssertFalse(macbook.contains(CGRect(x: 835, y: 950, width: 22, height: 32)))
         XCTAssertFalse(macbook.contains(CGRect(x: 1090, y: 878, width: 22, height: 32)))
         XCTAssertTrue(macbook.contains(CGRect(x: 1090, y: 950, width: 22, height: 32)))
-        XCTAssertNil(macbook.statusFrame(at: CGPoint(x: 810, y: 16), primaryTop: 982))
-        XCTAssertNotNil(macbook.statusFrame(at: CGPoint(x: 900, y: 16), primaryTop: 982))
         XCTAssertLessThan(CGFloat(macbook.dividerOffset), macbook.strip.width)
-    }
-
-    func testDropRequiresPullingDownAndStayingOnTheDisplay() {
-        XCTAssertFalse(macbook.acceptsDrop(CGPoint(x: 987, y: 962)))
-        XCTAssertFalse(macbook.acceptsDrop(CGPoint(x: 987, y: 948)))
-        XCTAssertTrue(macbook.acceptsDrop(CGPoint(x: 987, y: 920)))
-        XCTAssertFalse(macbook.acceptsDrop(CGPoint(x: -12, y: 911)))
-        let external = MenuBarRegion(display: CGRect(x: -1920, y: 0, width: 1920, height: 1080),
-                                     topRight: nil, thickness: 24)
-        XCTAssertTrue(external.acceptsDrop(CGPoint(x: -1100, y: 999)))
-        XCTAssertFalse(external.acceptsDrop(CGPoint(x: -1100, y: 1060)))
-        XCTAssertNotNil(external.statusFrame(at: CGPoint(x: -600, y: -86), primaryTop: 982))
-    }
-
-    func testOnlyOptionAloneActivatesDrag() async {
-        await MainActor.run {
-            XCTAssertTrue(OptionDrag.requested(.option))
-            XCTAssertTrue(OptionDrag.requested([.option, .capsLock]))
-            for flags: NSEvent.ModifierFlags in [[], .command, [.option, .command], [.control, .option], [.option, .shift]] {
-                XCTAssertFalse(OptionDrag.requested(flags))
-            }
-        }
     }
 
     func testMarkerIsAVisibleTemplate() async {
@@ -50,22 +26,6 @@ final class PlacementTests: XCTestCase {
             let image = MenuBarControls.marker()
             XCTAssertTrue(image.isTemplate)
             XCTAssertTrue(Artwork.hasPixels(image))
-        }
-    }
-
-    func testPullDownAndCancellationDoNotTriggerAnUnintendedClick() async {
-        let region = macbook
-        let start = CGPoint(x: 956, y: 964)
-        let down = CGPoint(x: 960, y: 824)
-        await MainActor.run {
-            XCTAssertEqual(OptionDrag.result(in: region, start: start, end: down,
-                                             dragged: true, modifiers: .option), .add)
-            XCTAssertEqual(OptionDrag.result(in: region, start: start, end: down,
-                                             dragged: true, modifiers: []), .cancel)
-            XCTAssertEqual(OptionDrag.result(in: region, start: start, end: start,
-                                             dragged: true, modifiers: .option), .cancel)
-            XCTAssertEqual(OptionDrag.result(in: region, start: start, end: start,
-                                             dragged: false, modifiers: .option), .click)
         }
     }
 

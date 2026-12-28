@@ -1,0 +1,108 @@
+import AppKit
+import BarCore
+import XCTest
+@testable import MenubarExtension
+
+final class EditorTests: XCTestCase {
+    private let viewport = CGRect(x: 20, y: 60, width: 270, height: 60)
+
+    func testEmptyRowAndDropsOutsideTheEditor() {
+        let drop = RowDrop(at: CGPoint(x: 281, y: 88), viewport: viewport, contentX: 30, count: 0, source: nil)
+        XCTAssertEqual(drop?.gap, 0)
+        XCTAssertEqual(drop?.index, 0)
+        for point in [CGPoint(x: 40, y: 20), CGPoint(x: 19, y: 85), CGPoint(x: 291, y: 85), CGPoint(x: 41, y: 121)] {
+            XCTAssertNil(RowDrop(at: point, viewport: viewport, contentX: 30, count: 4, source: 1))
+        }
+    }
+
+    func testInsertionOnEitherSideAndAfterScrolling() {
+        func drop(_ x: CGFloat, _ source: Int? = nil, offset: CGFloat = 0, count: Int = 4) -> RowDrop? {
+            RowDrop(at: CGPoint(x: x, y: 88), viewport: viewport, contentX: 30 - offset, count: count, source: source)
+        }
+        XCTAssertEqual(drop(21)?.index, 0)
+        XCTAssertEqual(drop(49)?.index, 0)
+        XCTAssertEqual(drop(51)?.index, 1)
+        XCTAssertEqual(drop(285)?.index, 4)
+        XCTAssertEqual(drop(285, 1)?.index, 3)
+        XCTAssertEqual(drop(51, 2)?.index, 1)
+        XCTAssertEqual(drop(91, 1)?.index, 1)
+        XCTAssertEqual(drop(53, offset: 600, count: 28)?.index, 16)
+        XCTAssertEqual(drop(53, 7, offset: 600, count: 28)?.index, 15)
+    }
+
+    func testVisiblePositionsRequireLiveNeighboursOnTheCorrectSide() {
+        let boundary = Boundary(divider: CGPoint(x: 60, y: 12), toggle: CGPoint(x: 80, y: 12), tolerance: 8)
+        let owner = Owner(key: "org.sample", pid: 444, name: "Example")
+        func extra(_ id: String, _ x: CGFloat) -> Extra {
+            Extra(id: id, owner: owner, title: nil, center: CGPoint(x: x, y: 12))
+        }
+        let icons = [extra("a", 120), extra("b", 160), extra("c", 200)]
+        let slot = VisibleSlot(in: icons, excluding: "a", index: 1)
+        XCTAssertEqual(slot.neighbours.map(\.id), ["b", "c"])
+        XCTAssertFalse(slot.contains(icons[0], in: icons, at: boundary))
+        XCTAssertTrue(slot.contains(extra("a", 180), in: icons, at: boundary))
+        XCTAssertFalse(slot.contains(extra("a", 180), in: Array(icons.prefix(2)), at: boundary))
+        XCTAssertFalse(slot.contains(extra("a", 220), in: icons, at: boundary))
+        XCTAssertFalse(slot.contains(extra("a", 30), in: icons, at: boundary))
+        XCTAssertEqual(VisibleSlot(in: icons, excluding: "c", index: 0).right?.id, "a")
+        XCTAssertEqual(VisibleSlot(in: icons, excluding: "d", index: 3).left?.id, "c")
+    }
+
+    #if DEBUG
+    func testEditorResizesAndRetainsBothGroups() async throws {
+        try await MainActor.run {
+            _ = NSApplication.shared
+            let samples = ["Music", "Notes", "Mail", "Messages", "Maps", "Books", "Podcasts", "Photos",
+                           "Preview", "Reminders", "Calculator", "Shortcuts", "FaceTime", "Safari", "Calendar",
+                           "Contacts", "Home", "News", "Weather", "Freeform", "TV", "VoiceMemos", "Clock",
+                           "Dictionary", "TextEdit", "QuickTime Player", "Font Book", "Stocks", "FindMy"]
+            let items = samples.enumerated().map { index, name -> Extra in
+                let owner = Owner(key: "sample.\(index)", pid: Int32(2_000_000 + index), name: name)
+                return Extra(id: owner.key, owner: owner, title: name, center: CGPoint(x: 10 + 24 * index, y: 12))
+            }
+            var layout = BarCore.Layout()
+            layout.measure(items, at: Boundary(divider: CGPoint(x: 218, y: 12),
+                                               toggle: CGPoint(x: 230, y: 12), tolerance: 8))
+            let icons = Dictionary(uniqueKeysWithValues: items.map { item in
+                let base = item.title == "Safari" ? "/Applications" : "/System/Applications"
+                return (item.owner, NSWorkspace.shared.icon(forFile: "\(base)/\(item.title).app"))
+            })
+            let bar = BarController.preview(items: items, layout: layout, icons: icons)
+            let window = bar.makeEditorWindow()
+            defer { window.close() }
+            XCTAssertTrue(window.styleMask.contains(.resizable))
+            XCTAssertEqual(bar.row.count, 9)
+            XCTAssertEqual(bar.otherItems.count, 20)
+            let content = try XCTUnwrap(window.contentView)
+            let output = ProcessInfo.processInfo.environment["MENUBAR_PREVIEW_DIR"]
+            for (width, name, appearance) in [(920, "Editor", NSAppearance.Name.darkAqua),
+                                               (560, "Compact", NSAppearance.Name.aqua)] {
+                window.appearance = NSAppearance(named: appearance)
+                window.setContentSize(NSSize(width: width, height: 354))
+                window.center()
+                content.layoutSubtreeIfNeeded()
+                XCTAssertEqual(content.bounds.width, CGFloat(width), accuracy: 1)
+                XCTAssertEqual(content.bounds.height, 354, accuracy: 1)
+                if let output {
+                    window.makeKeyAndOrderFront(nil)
+                    RunLoop.current.run(until: Date().addingTimeInterval(0.4))
+                    window.displayIfNeeded()
+                    try Self.snapshot(content.superview ?? content, to: output, name: name)
+                    try Self.snapshot(content, to: output, name: name + "-content")
+                }
+            }
+        }
+    }
+
+    /// Only draw the view created above. Never read a display or another window.
+    @MainActor private static func snapshot(_ view: NSView, to directory: String, name: String) throws {
+        view.layoutSubtreeIfNeeded()
+        let rect = view.bounds
+        let rep = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: rect))
+        view.cacheDisplay(in: rect, to: rep)
+        let data = try XCTUnwrap(rep.representation(using: .png, properties: [:]))
+        let url = URL(fileURLWithPath: directory, isDirectory: true).appendingPathComponent(name + ".png")
+        try data.write(to: url)
+    }
+    #endif
+}
