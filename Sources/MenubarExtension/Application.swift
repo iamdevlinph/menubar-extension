@@ -52,6 +52,7 @@ final class BarController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     @Published private(set) var automaticallyUpdates = false
     @Published private(set) var correctlyPlaced = false
     @Published private(set) var pane: Pane = .layout
+
     var row: [Extra] { layout.row(from: items) }
     var otherItems: [Extra] { items.filter { !layout.inRow($0.id) } }
 
@@ -649,6 +650,8 @@ extension BarController {
             return
         }
         let slot = hidden ? nil : index.map { VisibleSlot(in: entries, excluding: item.id, index: $0) }
+        // An existing background scan may still describe the old placement.
+        generation += 1
         moving = true
         Task { @MainActor in
             defer {

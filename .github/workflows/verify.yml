@@ -11,7 +11,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   verify:
-    runs-on: macos-26-intel
+    runs-on: macos-15
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
@@ -19,12 +19,19 @@ jobs:
           persist-credentials: false
       - name: Verify local signing setup with a temporary identity and mock GitHub
         run: bash scripts/test-setup.sh
-      - name: Build and test on macOS
+      - name: Build the app and tests on macOS
+        run: swift build --build-tests
+      - name: Run layout, interaction and upgrade checks
+        run: swift test --skip-build --skip testEditorResizesAndRetainsBothGroups
+      - name: Render the sample windows at two widths
+        id: render
+        timeout-minutes: 2
         run: |
           export MENUBAR_PREVIEW_DIR="$RUNNER_TEMP/editor-preview"
           mkdir -p "$MENUBAR_PREVIEW_DIR"
-          swift test
+          swift test --skip-build --filter testEditorResizesAndRetainsBothGroups
       - name: Save sample editor views for design review
+        if: ${{ !cancelled() && steps.render.outcome != 'skipped' }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: editor-preview

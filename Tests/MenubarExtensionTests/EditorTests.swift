@@ -63,10 +63,13 @@ final class EditorTests: XCTestCase {
             var layout = BarCore.Layout()
             layout.measure(items, at: Boundary(divider: CGPoint(x: 218, y: 12),
                                                toggle: CGPoint(x: 230, y: 12), tolerance: 8))
-            let icons = Dictionary(uniqueKeysWithValues: items.map { item in
-                let base = item.title == "Safari" ? "/Applications" : "/System/Applications"
-                return (item.owner, NSWorkspace.shared.icon(forFile: "\(base)/\(item.title).app"))
-            })
+            let output = ProcessInfo.processInfo.environment["MENUBAR_PREVIEW_DIR"]
+            var icons: [Owner: NSImage] = [:]
+            if output != nil {
+                print("Preparing sample artwork")
+                for item in items { icons[item.owner] = Self.artwork(item.title) }
+            }
+            print("Creating editor window")
             let bar = BarController.preview(items: items, layout: layout, icons: icons)
             let window = bar.makeEditorWindow()
             defer { window.close() }
@@ -74,7 +77,6 @@ final class EditorTests: XCTestCase {
             XCTAssertEqual(bar.row.count, 9)
             XCTAssertEqual(bar.otherItems.count, 20)
             let content = try XCTUnwrap(window.contentView)
-            let output = ProcessInfo.processInfo.environment["MENUBAR_PREVIEW_DIR"]
             for (width, name, appearance) in [(920, "Editor", NSAppearance.Name.darkAqua),
                                                (560, "Compact", NSAppearance.Name.aqua)] {
                 window.appearance = NSAppearance(named: appearance)
@@ -84,14 +86,32 @@ final class EditorTests: XCTestCase {
                 XCTAssertEqual(content.bounds.width, CGFloat(width), accuracy: 1)
                 XCTAssertEqual(content.bounds.height, 354, accuracy: 1)
                 if let output {
-                    window.makeKeyAndOrderFront(nil)
+                    print("Drawing \(name) window")
+                    window.orderFrontRegardless()
                     RunLoop.current.run(until: Date().addingTimeInterval(0.4))
                     window.displayIfNeeded()
-                    try Self.snapshot(content.superview ?? content, to: output, name: name)
                     try Self.snapshot(content, to: output, name: name + "-content")
+                    try Self.snapshot(content.superview ?? content, to: output, name: name)
+                    print("Saved \(name) window")
                 }
             }
         }
+    }
+
+    /// Look up bundled artwork directly so a sample never needs to wait
+    /// for Launch Services to resolve a missing app on a headless runner.
+    @MainActor private static func artwork(_ name: String) -> NSImage? {
+        let base = name == "Safari" ? "/Applications" : "/System/Applications"
+        guard let app = Bundle(path: "\(base)/\(name).app") else { return nil }
+        var names = ["AppIcon", name, "Application", "app"]
+        if let icon = app.object(forInfoDictionaryKey: "CFBundleIconFile") as? String {
+            names.insert((icon as NSString).deletingPathExtension, at: 0)
+        }
+        for asset in names {
+            if let url = app.url(forResource: asset, withExtension: "icns"),
+               let icon = NSImage(contentsOf: url), Artwork.hasPixels(icon) { return icon }
+        }
+        return nil
     }
 
     /// Only draw the view created above. Never read a display or another window.
