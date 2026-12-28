@@ -20,7 +20,24 @@ Keep credentials out of chat, commits, issues and logs. The helper checks the pr
 4. Check that the two rows scroll independently, stay icon-only at narrow widths and remember the window size. Hover for names and check VoiceOver actions. Relaunch the app and restart a tray app to verify order. Open and dismiss the tray with the arrow and shortcut, verify left and right clicks in the dropdown, confirm the originals hide again after the menu closes and check that the old name preference is ignored. Test a conflicting shortcut, cancellation and reset.
 5. Switch on **Start at login** in Settings. Approve in Login Items if prompted. Sign out and back in. Confirm the app starts without a settings window. Disable the switch and confirm it no longer starts automatically.
 
-## Publish a version
+## Release locally on the maintainer’s Mac
+
+Use Python 3.9 or later, the existing Developer ID Application identity, the `MenubarExtension-release` notarytool profile and the original Sparkle Keychain account. The script builds a clean archive of the reviewed commit on remote main. Include `[skip ci]` in the commit message to avoid triggering GitHub Actions on push.
+
+After the preflight checks above, run these commands from the repository root with the reviewed commit checked out.
+
+```sh
+version=$(cat VERSION)
+commit=$(git rev-parse HEAD)
+python3 release-local.py "$version" verify --commit "$commit"
+python3 release-local.py "$version" full --commit "$commit"
+```
+
+`verify` stops before draft creation. `full` publishes after verifying the draft downloads. Rerun the same command to resume from checkpoints in `dist/local/v$version/state`. Final assets and checksums are in `dist/local/v$version/`.
+
+To recheck the latest published release after main advances, use its tag. For example, while v1.0.4 is latest, run `python3 release-local.py 1.0.4 public --commit "$(git rev-parse 'v1.0.4^{commit}')"`.
+
+## Publish through GitHub Actions
 
 1. Update `VERSION` with a new three-part version and review `RELEASE_NOTES.md`. Verify the main branch and its macOS checks.
 2. To publish from a commit on `main`, change `VERSION` or `RELEASE_NOTES.md` and use the exact commit message `Release vX.Y.Z` with the version from `VERSION`. That commit must pass **Verify Menubar Extension** before signing. To start a release manually after verifying the branch, run **Sign and publish Menubar Extension** from Actions on `main` with the exact tag. For example, run `gh workflow run release.yml --repo iamdevlinph/menubar-extension --ref main -f tag=v1.0.0`. Both paths refuse an existing tag or release.
