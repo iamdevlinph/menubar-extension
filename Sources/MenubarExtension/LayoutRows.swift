@@ -129,6 +129,9 @@ struct LayoutRows: View {
         let entries = tray ? bar.row : bar.otherItems
         let target = drag.flatMap { drop($0, tray: tray, entries: entries) }
         let next = scrollTarget(tray: tray, entries: entries)
+        let content = frames[.content(tray)]
+        let viewport = frames[.viewport(tray)]
+        let edges = ScrollEdges(row: content, viewport: viewport)
         let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
         return VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 7) {
@@ -145,18 +148,21 @@ struct LayoutRows: View {
                     }
                     .frame(minHeight: 40)
                     .background(measure(.content(tray)))
-                    .overlay(alignment: .leading) {
-                        if let target {
-                            Capsule().fill(Color.accentColor).frame(width: 3, height: 32)
-                                .offset(x: CGFloat(target.gap) * RowDrop.pitch - 1.5)
-                        }
-                    }
                     .padding(.horizontal, 10)
                     .padding(.vertical, 10)
                 }
                 .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
                 .frame(maxWidth: .infinity, minHeight: 60, maxHeight: 60)
+                .mask { ScrollFade(axis: .horizontal, edges: edges) }
                 .background(Color(nsColor: .controlBackgroundColor), in: shape)
+                .overlay(alignment: .leading) {
+                    if let target, let content, let viewport {
+                        let x = content.minX - viewport.minX + CGFloat(target.gap) * RowDrop.pitch
+                        Capsule().fill(Color.accentColor).frame(width: 3, height: 32)
+                            .offset(x: min(max(x, 5), viewport.width - 5) - 1.5)
+                            .allowsHitTesting(false)
+                    }
+                }
                 .overlay {
                     shape.strokeBorder(target == nil ? Color.primary.opacity(0.10) : Color.accentColor,
                                        lineWidth: target == nil ? 1 : 2)

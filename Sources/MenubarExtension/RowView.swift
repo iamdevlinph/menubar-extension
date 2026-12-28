@@ -71,9 +71,12 @@ extension Extra {
 struct RowView: View {
     @ObservedObject var bar: BarController
     @State private var hovered: String?
+    @Namespace private var viewport
+    @State private var edges = ScrollEdges()
 
     var body: some View {
         let entries = bar.row
+        let space = viewport
         VStack(spacing: 8) {
             if entries.isEmpty {
                 VStack(spacing: 9) {
@@ -83,6 +86,7 @@ struct RowView: View {
             } else {
                 let columns = min(entries.count, 4)
                 let rows = (entries.count + columns - 1) / columns
+                let height = min(380, CGFloat(rows * 50 - 2))
                 ScrollView(.vertical) {
                     LazyVGrid(columns: Array(repeating: GridItem(.fixed(49), spacing: 2), count: columns), spacing: 2) {
                         ForEach(entries) { item in
@@ -104,9 +108,15 @@ struct RowView: View {
                             }
                         }
                     }
+                    .onGeometryChange(for: ScrollEdges.self) { proxy in
+                        let frame = proxy.frame(in: .named(space))
+                        return ScrollEdges(offset: frame.minY, length: frame.height, viewport: height)
+                    } action: { edges = $0 }
                 }
                 .scrollBounceBehavior(.basedOnSize)
-                .frame(width: CGFloat(columns * 51 - 2), height: min(380, CGFloat(rows * 50 - 2)))
+                .frame(width: CGFloat(columns * 51 - 2), height: height)
+                .coordinateSpace(name: space)
+                .mask { ScrollFade(axis: .vertical, edges: edges) }
             }
             if let text = bar.warning {
                 Text(text).font(.caption).foregroundStyle(.secondary)

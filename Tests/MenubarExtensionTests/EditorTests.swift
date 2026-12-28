@@ -6,6 +6,33 @@ import XCTest
 final class EditorTests: XCTestCase {
     private let viewport = CGRect(x: 20, y: 60, width: 270, height: 60)
 
+    func testRowFadesFollowHiddenIconsAndResizing() {
+        func edges(_ x: CGFloat, _ width: CGFloat = 480) -> ScrollEdges {
+            ScrollEdges(row: CGRect(x: x, y: 70, width: width, height: 40), viewport: viewport)
+        }
+        XCTAssertFalse(edges(30).start)
+        XCTAssertTrue(edges(30).end)
+        XCTAssertTrue(edges(-90).start)
+        XCTAssertTrue(edges(-90).end)
+        XCTAssertTrue(edges(-200).start)
+        XCTAssertFalse(edges(-200).end)
+        XCTAssertEqual(edges(30, 240), ScrollEdges())
+        XCTAssertEqual(edges(20, 270), ScrollEdges())
+        XCTAssertEqual(edges(19.8, 270.4), ScrollEdges())
+        XCTAssertEqual(ScrollEdges(row: nil, viewport: viewport), ScrollEdges())
+        XCTAssertEqual(ScrollEdges(row: viewport, viewport: nil), ScrollEdges())
+    }
+
+    func testTallTrayFadesOnlyWhereMoreRowsAreHidden() {
+        let top = ScrollEdges(offset: 0, length: 498, viewport: 380)
+        let bottom = ScrollEdges(offset: -118, length: 498, viewport: 380)
+        XCTAssertFalse(top.start)
+        XCTAssertTrue(top.end)
+        XCTAssertTrue(bottom.start)
+        XCTAssertFalse(bottom.end)
+        XCTAssertEqual(ScrollEdges(offset: -8, length: 348, viewport: 380), ScrollEdges())
+    }
+
     func testEmptyRowAndDropsOutsideTheEditor() {
         let drop = RowDrop(at: CGPoint(x: 281, y: 88), viewport: viewport, contentX: 30, count: 0, source: nil)
         XCTAssertEqual(drop?.gap, 0)

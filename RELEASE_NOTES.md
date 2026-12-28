@@ -1,11 +1,10 @@
-**Menubar Extension 1.0.1** makes the tray easier to reach on a crowded MacBook.
+**Menubar Extension 1.0.2** brings all icon management into one window.
 
-- Hold **Option** over the menu bar. Drag a highlighted icon down until the prompt appears and release the mouse before Option. This works with the tray closed. Return to the menu bar or release Option first to cancel.
-- Drag an icon from the tray back up to the menu bar to restore it. Switch off Option-drag in Settings if you prefer to keep other apps’ Option-click behavior.
-- Open **Arrange Icons** to switch groups and reorder the tray. The window now refreshes when things change, without the repeating two-second scan.
-- If the arrow is missing, reopen Menubar Extension from Applications. Choose **Show Tray** or **Restore Controls**. Review the groups, then click **Done**. The bold divider appears only while the originals are visible.
-- When macOS can’t confirm that an original moved, a blue link badge marks a tray shortcut. Right-click it to retry or remove the shortcut. Some system items cannot be moved.
+- Open **Menu Bar Layout** from Applications or by right-clicking the menu bar arrow. Drag icons between **Visible in Menu Bar** and **Extension Tray**, or drag left and right to reorder. Drop outside both rows to cancel.
+- The wider window remembers its size. Scroll either row horizontally when it fills up. Faded edges indicate more icons offscreen.
+- Moving an icon leaves the tray closed. Open it with the arrow, **Show Tray**, or your shortcut. The default is **Control + Option + M**.
+- Option-drag and the Show Names setting have been removed. Hover over an icon to see its name.
 
-**Updating from v1.0.0**
+Some menu bar items are fixed by macOS. A blue link badge marks a shortcut when macOS can’t confirm that the original moved. Right-click it in Menu Bar Layout to retry or remove the shortcut.
 
-Open Menubar Extension from Applications and choose **About → Check for Updates**. The default tray shortcut is **Control + Option + M**.
+To update an existing installation, open Menubar Extension and choose **About → Check for Updates**.
