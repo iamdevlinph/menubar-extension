@@ -1,6 +1,5 @@
 import SwiftUI
 
-/// Same compact, nonactivating presentation as Ice Bar (Jordan Baird, GPL-3.0).
 @MainActor
 final class TrayPanel: NSPanel {
     private let bar: BarController

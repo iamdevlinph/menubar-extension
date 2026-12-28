@@ -76,7 +76,6 @@ private struct NativeLane<Content: View>: NSViewRepresentable {
     }
 }
 
-// Native drag session and insertion destinations inspired by Ice's LayoutBar (Jordan Baird, GPL-3.0).
 final class EditorScroll: NSScrollView, NSDraggingSource {
     static let inset: CGFloat = 10
     private static let type = NSPasteboard.PasteboardType("ph.devlin.MenubarExtension.icon")
