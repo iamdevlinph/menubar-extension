@@ -11,7 +11,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   verify:
-    runs-on: macos-15
+    runs-on: macos-26-intel
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
@@ -22,6 +22,7 @@ jobs:
       - name: Build the app and tests on macOS
         run: swift build --build-tests
       - name: Run layout, interaction and upgrade checks
+        timeout-minutes: 3
         run: swift test --skip-build --skip testEditorResizesAndRetainsBothGroups
       - name: Render the sample windows at two widths
         id: render
@@ -29,7 +30,8 @@ jobs:
         run: |
           export MENUBAR_PREVIEW_DIR="$RUNNER_TEMP/editor-preview"
           mkdir -p "$MENUBAR_PREVIEW_DIR"
-          swift test --skip-build --filter testEditorResizesAndRetainsBothGroups
+          export NSUnbufferedIO=YES
+          xcrun xctest -XCTest MenubarExtensionTests.EditorTests/testEditorResizesAndRetainsBothGroups "$(swift build --show-bin-path)/MenubarExtensionPackageTests.xctest"
       - name: Save sample editor views for design review
         if: ${{ !cancelled() && steps.render.outcome != 'skipped' }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
