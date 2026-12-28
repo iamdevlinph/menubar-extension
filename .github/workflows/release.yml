@@ -17,7 +17,7 @@ concurrency:
 jobs:
   release:
     if: github.repository == 'iamdevlinph/menubar-extension' && github.ref == 'refs/heads/main' && !github.event.repository.private
-    runs-on: macos-15
+    runs-on: macos-26-intel
     environment: macos-release
     timeout-minutes: 300
     permissions:
