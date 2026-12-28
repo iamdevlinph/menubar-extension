@@ -5,9 +5,11 @@
 Menubar Extension keeps extra Mac menu bar icons in a tray under a single arrow.
 Click the arrow or press **Control + Option + M** to open or close it.
 
-**Development preview** · macOS 14 or later · Apple silicon and Intel
+**macOS 14 or later** · Apple silicon and Intel · Signed and notarized
 
-[Try the interactive preview](https://projects.devlin.ph/apps/menubar-extension)
+[Get the latest release](https://github.com/iamdevlinph/menubar-extension/releases/latest) · [Try the interactive preview](https://projects.devlin.ph/apps/menubar-extension)
+
+Open the `.dmg` from the release assets and drag **Menubar Extension** into Applications. The app can check for signed updates from **About**.
 
 ## Set up your menu bar
 
