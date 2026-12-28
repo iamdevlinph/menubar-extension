@@ -67,19 +67,14 @@ struct LayoutRows: View {
     }
 
     @ViewBuilder private func actions(_ item: Extra, tray: Bool, index: Int, count: Int) -> some View {
-        if bar.layout.isShortcut(item.id) {
-            Button("Try Hiding Original") { bar.transfer(item, hidden: true, retry: true) }
-            Button("Remove Shortcut") { bar.transfer(item, hidden: false) }
-        } else {
-            Button(tray ? "Show in Menu Bar" : "Move to Extension Tray") { bar.transfer(item, hidden: !tray) }
-        }
+        Button(tray ? "Show in Menu Bar" : "Move to Extension Tray") { bar.transfer(item, hidden: !tray) }
         Button("Move Left") { bar.transfer(item, hidden: tray, index: index - 1) }.disabled(index == 0)
         Button("Move Right") { bar.transfer(item, hidden: tray, index: index + 1) }.disabled(index + 1 >= count)
         if !item.available { Button("Forget Unavailable Icon") { bar.forget(item) } }
     }
 
     private func tile(_ item: Extra, tray: Bool, index: Int, count: Int) -> some View {
-        let help = item.help(in: bar)
+        let help = item.help
         return Badge(item: item, bar: bar, side: 28)
             .frame(width: RowDrop.pitch, height: 40)
             .background(hovered == item.id && drag == nil ? Color.accentColor.opacity(0.14) : .clear,

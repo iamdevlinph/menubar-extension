@@ -5,6 +5,32 @@ import XCTest
 @testable import MenubarExtension
 
 final class ArtworkTests: XCTestCase {
+    func testMenuBarIconsUseItemIdentityAndKeepLastGoodCapture() async {
+        await MainActor.run {
+            let owner = Owner(key: "system", pid: 1, name: "System")
+            let wifi = Extra(id: "wifi", owner: owner, title: "Wi-Fi")
+            let battery = Extra(id: "battery", owner: owner, title: "Battery")
+            let size = NSSize(width: 24, height: 24)
+            let glyph = NSImage(size: size, flipped: false) { rect in
+                NSColor.white.setFill()
+                rect.insetBy(dx: 4, dy: 4).fill()
+                return true
+            }
+            let blank = NSImage(size: size, flipped: false) { _ in true }
+            var cache = MenuBarArtwork()
+            XCTAssertTrue(cache.store(glyph, for: wifi))
+            XCTAssertTrue(glyph.isTemplate)
+            XCTAssertNil(cache.image(for: battery))
+            XCTAssertFalse(cache.store(blank, for: wifi))
+            XCTAssertTrue(cache.image(for: wifi) === glyph)
+            var restarted = wifi
+            restarted.owner = Owner(key: "system", pid: 2, name: "System")
+            XCTAssertNil(cache.image(for: restarted))
+            cache.retain([restarted])
+            XCTAssertNil(cache.image(for: wifi))
+        }
+    }
+
     func testTransparentArtworkUsesFallbackAndVisibleArtworkDoesNot() async {
         await MainActor.run {
             let blank = NSImage(size: NSSize(width: 32, height: 32), flipped: false) { _ in true }

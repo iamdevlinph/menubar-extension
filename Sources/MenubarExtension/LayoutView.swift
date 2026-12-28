@@ -110,6 +110,18 @@ private struct SettingsPane: View {
                 }
             }
             Section("General") {
+                Toggle(isOn: Binding(get: { bar.useMenuBarIcons }, set: { bar.setMenuBarIcons($0) })) {
+                    Text("Use menu bar icons")
+                    Text("Screen Recording access lets the app capture individual menu bar icons in memory. App artwork is used when unavailable.")
+                        .font(.callout).foregroundStyle(.secondary)
+                }
+                if bar.needsRecordingAccess {
+                    Button("Allow in Screen Recording…") {
+                        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture") {
+                            NSWorkspace.shared.open(url)
+                        }
+                    }
+                }
                 Toggle(isOn: Binding(get: { login.isRegistered }, set: { login.setEnabled($0) })) {
                     Text("Start at login")
                     Text(login.message ?? "Start quietly in the menu bar when you sign in.")

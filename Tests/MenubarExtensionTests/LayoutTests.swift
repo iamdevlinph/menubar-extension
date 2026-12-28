@@ -28,6 +28,29 @@ final class LayoutTests: XCTestCase {
         XCTAssertEqual(layout.hidden.count, 9)
     }
 
+    func testLegacyShortcutsNeedMeasuredPositionsBeforeJoiningTheTray() throws {
+        let a = icon(1), b = icon(2), c = icon(9)
+        let data = Data("""
+        {"folded":true,"hidden":["\(a.id)"],"shortcuts":["\(b.id)","\(c.id)"],
+         "order":["\(c.id)","\(b.id)","\(a.id)"],
+         "owners":{"\(a.id)":"app-1","\(b.id)":"app-2","\(c.id)":"app-9"}}
+        """.utf8)
+        var layout = try JSONDecoder().decode(BarCore.Layout.self, from: data)
+        let items = [a, b, c]
+        XCTAssertTrue(layout.folded)
+        XCTAssertEqual(layout.row(from: items), [a])
+        let cold = layout.reconcile([], previous: [], running: items.map(\.owner))
+        XCTAssertEqual(cold.map(\.id), [a.id])
+
+        layout.measure([c], at: edge)
+        XCTAssertEqual(layout.order, [b.id, a.id])
+        let saved = try JSONEncoder().encode(layout)
+        XCTAssertFalse(String(decoding: saved, as: UTF8.self).contains("shortcuts"))
+        layout = try JSONDecoder().decode(BarCore.Layout.self, from: saved)
+        layout.measure(items, at: edge)
+        XCTAssertEqual(layout.row(from: items), [b, a])
+    }
+
     func testDragAcrossRowsSurvivesSavingAndRescanning() throws {
         var layout = BarCore.Layout()
         layout.measure(apps, at: edge)

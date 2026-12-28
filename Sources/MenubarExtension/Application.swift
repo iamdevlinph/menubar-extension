@@ -33,6 +33,10 @@ final class BarController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     private var restoreOnClose = false
     private var dismissClick: TimeInterval?
     private var iconCache: [Owner: NSImage] = [:]
+    private var captureTask: Task<Void, Never>?
+    @Published private var artwork = MenuBarArtwork()
+    @Published private(set) var useMenuBarIcons = UserDefaults.standard.bool(forKey: "useMenuBarIcons")
+    @Published private(set) var needsRecordingAccess = false
     private var acting = false
     private var updater: SPUStandardUpdaterController?
     lazy var updates = UpdateAction(
@@ -243,6 +247,7 @@ final class BarController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         popover.performClose(nil)
         trayPanel?.orderOut(nil)
         trayPanel = nil
+        if editor == nil { captureTask?.cancel() }
     }
 
     @objc func toggleTray() {
@@ -293,6 +298,7 @@ final class BarController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     func popoverDidClose(_ notification: Notification) {
         updateArrow(open: false)
         popover.contentViewController = nil
+        if editor == nil { captureTask?.cancel() }
     }
 
     private func showMenu() {
@@ -334,6 +340,7 @@ final class BarController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         } else if pane == .layout && editor != nil && restoreOnClose && !folded {
             hideLeftSide()
         }
+        if name != .layout { captureTask?.cancel() }
         pane = name
         if editor == nil {
             let window = makeEditorWindow()
@@ -375,6 +382,7 @@ final class BarController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         guard let window = notification.object as? NSWindow, window === editor else { return }
         shortcuts.cancel()
         editor = nil
+        captureTask?.cancel()
         if !folded && !folding && restoreOnClose && trusted { hideLeftSide() }
         restoreOnClose = false
     }
@@ -398,7 +406,7 @@ final class BarController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     }
 
     @objc private func becameActive(_ notification: Notification) {
-        if !trusted || trusted != Access.granted { refresh() }
+        if useMenuBarIcons || !trusted || trusted != Access.granted { refresh() }
     }
 
     @objc private func controlMoved(_ notification: Notification) {
@@ -440,6 +448,8 @@ final class BarController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             if folded || folding { showOriginals() }
             if !items.isEmpty { items = [] }
             iconCache.removeAll()
+            captureTask?.cancel()
+            artwork = MenuBarArtwork()
             return
         }
         guard !moving else { return }
@@ -467,6 +477,7 @@ final class BarController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         if updated != items { items = updated }
         let live = Set(items.map(\.owner))
         iconCache = iconCache.filter { live.contains($0.key) }
+        refreshArtwork()
         let edge = boundary()
         if folded, let frame = toggle.button?.window?.frame, let screen = toggle.button?.window?.screen,
            let primary = NSScreen.screens.first {
@@ -538,7 +549,35 @@ final class BarController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         save()
     }
 
-    func image(for owner: Owner) -> NSImage? {
+    func setMenuBarIcons(_ enabled: Bool) {
+        useMenuBarIcons = enabled
+        UserDefaults.standard.set(enabled, forKey: "useMenuBarIcons")
+        if enabled && !CGPreflightScreenCaptureAccess() { CGRequestScreenCaptureAccess() }
+        refreshArtwork()
+    }
+
+    private func refreshArtwork() {
+        captureTask?.cancel()
+        needsRecordingAccess = useMenuBarIcons && !CGPreflightScreenCaptureAccess()
+        guard useMenuBarIcons, !needsRecordingAccess, Access.granted else {
+            artwork = MenuBarArtwork()
+            return
+        }
+        artwork.retain(items)
+        let arranging = pane == .layout && editor?.isVisible == true
+        guard arranging || popover.isShown || trayPanel?.isVisible == true else { return }
+        let targets = arranging ? items : row
+        captureTask = Task { [artwork] in
+            var updated = artwork
+            await updated.update(targets)
+            guard !Task.isCancelled, Access.granted, CGPreflightScreenCaptureAccess() else { return }
+            self.artwork = updated
+        }
+    }
+
+    func image(for item: Extra) -> NSImage? {
+        if let image = artwork.image(for: item) { return image }
+        let owner = item.owner
         if let image = iconCache[owner] { return image }
         guard let app = NSRunningApplication(processIdentifier: owner.pid) else { return nil }
         if let image = app.icon, Artwork.hasPixels(image) {
@@ -628,22 +667,16 @@ extension BarController: SPUStandardUserDriverDelegate {
 extension BarController {
     /// Only the layout window can request a move. Tray order is local.
     /// Visible items always reflect the positions reported by macOS.
-    func transfer(_ item: Extra, hidden: Bool, index: Int? = nil, retry: Bool = false) {
+    func transfer(_ item: Extra, hidden: Bool, index: Int? = nil) {
         guard pane == .layout, editor?.isVisible == true, !folded, !folding, !moving, !acting,
               trusted, let live = items.first(where: { $0.id == item.id && $0.owner == item.owner }) else { return }
         let wasHidden = layout.inRow(item.id)
         let entries = hidden ? row : otherItems
-        if wasHidden == hidden && !retry {
+        if wasHidden == hidden {
             guard let index, entries.indices.contains(index), entries[index].id != item.id else { return }
             if hidden { move(live, to: index); return }
         }
         warning = nil
-        if !hidden && layout.isShortcut(item.id) {
-            layout.forget(item.id)
-            save()
-            refresh()
-            return
-        }
         guard live.available else {
             warning = "\(item.title) is unavailable. Refresh to check again."
             refresh()
@@ -658,59 +691,53 @@ extension BarController {
                 moving = false
                 refresh()
             }
-            guard Access.granted, ExtrasScanner.owners().contains(live.owner),
-                  let edge = boundary(), edge.safeToFold, let frame = divider.button?.window,
-                  let area = MenuBarRegion.region(for: divider), let screen = NSScreen.screens.first else {
-                warning = "Check Accessibility and the menu bar controls, then try again."
-                return
-            }
-            let width = frame.frame.width
-            let id = Int64(frame.windowNumber)
-            let strip = CGRect(x: area.strip.minX, y: screen.frame.maxY - area.strip.maxY,
-                               width: area.strip.width, height: area.strip.height)
-            let sent = await Task.detached {
-                ExtrasScanner.move(live, hidden: hidden, at: edge, dividerWidth: width,
-                                   dividerID: id, visibleStrip: strip, slot: slot)
-            }.value
-            if sent { try? await Task.sleep(for: .milliseconds(250)) }
-
-            // A late AX update should never trigger a second drag. Recheck
-            // both neighbours when a particular visible position was requested.
             let owners = Array(Set([live.owner] + (slot?.neighbours.map(\.owner) ?? [])))
-            var observed: [Extra] = []
-            var confirmed = false
-            for attempt in 0..<(sent ? 3 : 1) {
-                if attempt > 0 { try? await Task.sleep(for: .milliseconds(180)) }
-                observed = await Task.detached { ExtrasScanner.scan(owners) }.value
-                if let current = observed.first(where: { $0.id == item.id }), let edge = boundary(),
-                   edge.isLeft(current.center) == hidden,
-                   slot?.contains(current, in: observed, at: edge) ?? true {
-                    confirmed = true
-                    break
+            var result = MoveResult.busy
+            var attempts = MoveCheck()
+            while attempts.beginAttempt() {
+                for _ in 0..<10 where !ExtrasScanner.inputSettled {
+                    try? await Task.sleep(for: .milliseconds(40))
                 }
+                guard pane == .layout, editor?.isKeyWindow == true, ExtrasScanner.inputSettled else {
+                    warning = MoveResult.busy.message
+                    return
+                }
+                guard Access.granted, ExtrasScanner.owners().contains(live.owner),
+                      let edge = boundary(), edge.safeToFold, let frame = divider.button?.window,
+                      let area = MenuBarRegion.region(for: divider), let screen = NSScreen.screens.first else {
+                    warning = "Check Accessibility and the menu bar controls, then try again."
+                    return
+                }
+                let width = frame.frame.width
+                let id = Int64(frame.windowNumber)
+                let strip = CGRect(x: area.strip.minX, y: screen.frame.maxY - area.strip.maxY,
+                                   width: area.strip.width, height: area.strip.height)
+                let outside = CGPoint(x: (NSScreen.screens.map { $0.frame.maxX }.max() ?? screen.frame.maxX) + 100, y: -100)
+                result = await Task.detached {
+                    ExtrasScanner.move(live, hidden: hidden, at: edge, dividerWidth: width,
+                                       dividerID: id, visibleStrip: strip, slot: slot, outside: outside)
+                }.value
+                // Wait for delayed AX updates before considering another drag.
+                for poll in 0..<(result == .sent ? 3 : 1) {
+                    try? await Task.sleep(for: .milliseconds(poll == 0 ? 200 : 150))
+                    let observed = await Task.detached { ExtrasScanner.scan(owners) }.value
+                    guard let current = observed.first(where: { $0.id == live.id && $0.owner == live.owner }),
+                          let edge = boundary(), edge.safeToFold, Access.granted else {
+                        result = .missing
+                        continue
+                    }
+                    guard MoveCheck.confirmed(current, hidden: hidden, slot: slot, observed: observed, edge: edge)
+                    else { continue }
+                    if let i = items.firstIndex(where: { $0.id == live.id }) { items[i] = current }
+                    layout.measure([current], at: edge)
+                    if hidden { layout.move(item.id, to: index ?? max(0, row.count - 1), among: items) }
+                    save()
+                    return
+                }
+                if result == .deliveryFailed || result == .unavailable { break }
             }
-            guard Access.granted, ExtrasScanner.owners().contains(live.owner),
-                  let current = observed.first(where: { $0.id == item.id }), let edge = boundary() else {
-                warning = "Couldn’t find \(item.title) again. Refresh and try again."
-                return
-            }
-            if let i = items.firstIndex(where: { $0.id == item.id }) { items[i] = current }
-            if confirmed || edge.isLeft(current.center) == hidden {
-                layout.measure([current], at: edge)
-                if !confirmed { warning = "macOS chose a different position for \(item.title)." }
-            } else if hidden {
-                layout.addShortcut(current)
-                warning = "\(item.title) is a tray shortcut. macOS didn’t confirm hiding the original."
-            } else if wasHidden {
-                restoreOnClose = false
-                warning = "macOS couldn’t restore \(item.title). Choose More → Keep Visible to reveal the originals."
-                return
-            } else {
-                warning = "macOS couldn’t move \(item.title) to that position."
-                return
-            }
-            if hidden && !retry { layout.move(item.id, to: index ?? max(0, row.count - 1), among: items) }
-            save()
+            if wasHidden { restoreOnClose = false }
+            warning = "\(item.title) — \(result.message)"
         }
     }
 }

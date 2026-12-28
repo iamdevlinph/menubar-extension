@@ -71,56 +71,30 @@ public struct Layout: Codable, Equatable, Sendable {
     public var folded = false
     public private(set) var hidden: Set<String> = []
     public private(set) var order: [String] = []
-    // Optional for layouts saved by 1.0.0. A shortcut is an explicit tray entry,
-    // never evidence that the native menu extra has moved.
-    private var shortcuts: Set<String>?
     // Keep stable identifiers, never an AX title or a live accessibility handle.
     private var owners: [String: String] = [:]
 
     public init() {}
 
     public func inRow(_ id: String) -> Bool {
-        hidden.contains(id) || isShortcut(id)
-    }
-
-    public func isShortcut(_ id: String) -> Bool {
-        shortcuts?.contains(id) == true
-    }
-
-    public mutating func addShortcut(_ item: Extra) {
-        guard item.available, !hidden.contains(item.id) else { return }
-        if shortcuts == nil { shortcuts = [] }
-        shortcuts?.insert(item.id)
-        remember(item)
+        hidden.contains(id)
     }
 
     public mutating func forget(_ id: String) {
-        shortcuts?.remove(id)
         hidden.remove(id)
         owners.removeValue(forKey: id)
         order.removeAll { $0 == id }
-    }
-
-    private mutating func remember(_ item: Extra) {
-        if inRow(item.id) {
-            owners[item.id] = item.owner.key
-        } else {
-            owners.removeValue(forKey: item.id)
-            order.removeAll { $0 == item.id }
-        }
     }
 
     public mutating func measure(_ items: [Extra], at edge: Boundary) {
         for item in items where item.available {
             guard let isLeft = edge.isLeft(item.center) else { continue }
             if isLeft {
-                // A later native drag replaces a shortcut in its existing slot.
-                shortcuts?.remove(item.id)
                 hidden.insert(item.id)
+                owners[item.id] = item.owner.key
             } else {
-                hidden.remove(item.id)
+                forget(item.id)
             }
-            remember(item)
         }
     }
 
@@ -169,8 +143,8 @@ public struct Layout: Codable, Equatable, Sendable {
             result.append(item)
             ids.insert(item.id)
         }
-        // Also support a cold start where an already hidden extra is temporarily absent.
-        for (id, key) in owners where !ids.contains(id) {
+        // Older layouts also stored shortcut owners. Only restore measured hidden items.
+        for (id, key) in owners where hidden.contains(id) && !ids.contains(id) {
             guard let owner = live[key] else { continue }
             result.append(Extra(id: id, owner: owner, title: owner.name, available: false))
         }

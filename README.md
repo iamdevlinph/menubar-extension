@@ -21,11 +21,11 @@ Open the `.dmg` from the release assets and drag **Menubar Extension** into Appl
 
 Settings lets you change, clear or reset the shortcut and turn on **Start at login**. If macOS requests approval, follow **Allow in Login Items**. Login launch runs in the menu bar.
 
-A blue link badge identifies a tray shortcut when macOS cannot confirm a move. The original may still be visible. Right-click the shortcut in the editor to retry or remove it. The visible row follows the positions reported by macOS. The extension tray remembers your chosen order independently.
+Moves are checked against the positions reported by macOS. If a move fails, the editor explains what happened. You can also hold Command and drag the original in the Mac menu bar across the divider, then click Refresh. The tray remembers its own order. Older chain badges disappear when you upgrade. Only items on the hidden side belong in the tray.
 
 ## Compatibility and recovery
 
-The tray represents other apps with their application artwork. A missing or transparent image falls back to an initial. A warning badge marks an item that temporarily stopped responding. Hover to see its name. Quit apps disappear until they launch again.
+To show the actual menu bar artwork, enable **Settings → General → Use menu bar icons** and allow Screen Recording. When an icon cannot be captured, the app keeps its last good image for that running item or uses application artwork or an initial. A warning badge marks an item that temporarily stopped responding. Hover to see its name. Quit apps disappear until they launch again.
 
 macOS owns the original icons. Menubar Extension expands a spacer to push the group to its left out of view. A few system items are fixed. Some utilities do not expose accessible items or menu actions, and their menus may need the original icon to be visible. A notch, multiple displays and menu bar auto-hide can affect placement. The web demo simulates these moves with sample icons.
 
@@ -35,7 +35,7 @@ macOS owns the original icons. Menubar Extension expands a spacer to push the gr
 
 ## Privacy
 
-Accessibility lets the app locate menu bar items, invoke their menu actions and attempt a Command-drag only when you request a move. Window bounds and process IDs help verify the target. No Screen Recording permission is required. The app stores layout identifiers, order and preferences locally. It does not save menu titles, take screenshots, monitor typed text or collect analytics. The shortcut recorder listens locally only while recording. Signed releases can check GitHub for updates via Sparkle.
+Accessibility lets the app find menu bar items, open their menus and move them on request. During a move, a temporary mouse event tap routes the app’s own tagged events. The shortcut recorder listens locally only while recording. Optional Screen Recording access is used to capture individual status windows for the layout and tray. These images stay in memory and may include text displayed by an icon. Turning the option off clears them. Layout identifiers, order and preferences are saved locally. The app does not collect analytics. Signed releases can check GitHub for updates via Sparkle.
 
 ## Build from source
 
@@ -54,4 +54,4 @@ The [release guide](RELEASING.md) covers Developer ID signing, notarization and 
 
 ## License and credits
 
-[GNU General Public License v3.0 only](LICENSE) (`GPL-3.0-only`). The shortcut, login, update and packaging code adapts parts of [QuickSwitch](https://github.com/iamdevlinph/macos-app-switch) and [Snip Snap Send](https://github.com/iamdevlinph/snip-snap-send) by the same author. The app includes Sparkle under its own license, bundled in the app’s Resources folder.
+[GNU General Public License v3.0 only](LICENSE) (`GPL-3.0-only`). The shortcut, login, update and packaging code adapts parts of [QuickSwitch](https://github.com/iamdevlinph/macos-app-switch) and [Snip Snap Send](https://github.com/iamdevlinph/snip-snap-send) by the same author. The menu bar movement technique adapts [Ice’s MenuBarItemManager](https://github.com/jordanbaird/Ice/blob/main/Ice/MenuBar/MenuBarItems/MenuBarItemManager.swift) by Jordan Baird (GPL-3.0). The app includes Sparkle under its own license, bundled in the app’s Resources folder.

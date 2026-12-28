@@ -17,8 +17,7 @@ enum Access {
     }
 }
 
-/// All remote Accessibility calls run away from the main queue. No persistent
-/// accessibility handles, screenshots, global event taps or synthesized mouse clicks.
+/// Remote Accessibility calls run away from the main queue.
 enum ExtrasScanner {
     enum Outcome { case opened, uncertain, unsupported, missing }
 
@@ -179,9 +178,10 @@ struct StatusWindow: Equatable, Sendable {
     let rect: CGRect
     let hosted: Bool
 
-    static func visible() -> [StatusWindow] {
-        let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements],
-                                                kCGNullWindowID) as? [[String: Any]] ?? []
+    static func visible(includeOffscreen: Bool = false) -> [StatusWindow] {
+        var options: CGWindowListOption = [.excludeDesktopElements]
+        if !includeOffscreen { options.insert(.optionOnScreenOnly) }
+        let list = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]] ?? []
         let hosts = Set(NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.controlcenter")
             .map(\.processIdentifier))
         return list.compactMap { info in
@@ -231,31 +231,95 @@ struct VisibleSlot: Sendable {
     }
 }
 
+enum MoveResult {
+    case sent, busy, missing, unavailable, deliveryFailed
+
+    var message: String {
+        switch self {
+        case .busy: return "Release the mouse and modifier keys and try again."
+        case .missing: return "Couldn’t locate a unique menu bar icon. Refresh and try again."
+        case .unavailable: return "The destination is out of reach. Choose More → Restore Controls."
+        case .deliveryFailed: return "Couldn’t send the move. Check Accessibility and try again."
+        case .sent: return "macOS didn’t confirm the move. Try Command-dragging the original across the divider."
+        }
+    }
+}
+
+// Adapted from Ice's MenuBarItemManager (Jordan Baird, GPL-3.0).
+// Forward only our tagged mouse event after WindowServer has processed it.
+private final class MoveRelay {
+    let pid: pid_t
+    var pending: CGEvent?
+    init(pid: pid_t) { self.pid = pid }
+
+    func deliver(down: CGEvent, up: CGEvent) -> Bool {
+        let mask = (1 << CGEventType.leftMouseDown.rawValue) | (1 << CGEventType.leftMouseUp.rawValue)
+        guard let tap = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .tailAppendEventTap,
+            options: .defaultTap, eventsOfInterest: CGEventMask(mask), callback: { _, type, event, context in
+                if let context {
+                    let relay = Unmanaged<MoveRelay>.fromOpaque(context).takeUnretainedValue()
+                    if let sent = relay.pending, type == sent.type,
+                       event.getIntegerValueField(.eventSourceUserData) == sent.getIntegerValueField(.eventSourceUserData) {
+                        relay.pending = nil
+                        sent.postToPid(relay.pid)
+                        CFRunLoopStop(CFRunLoopGetCurrent())
+                        return nil
+                    }
+                }
+                return Unmanaged.passUnretained(event)
+            }, userInfo: Unmanaged.passUnretained(self).toOpaque()) else { return false }
+        let loop = CFRunLoopGetCurrent()
+        let mode = "MenubarExtension.Move" as CFString
+        let source = CFMachPortCreateRunLoopSource(nil, tap, 0)
+        CFRunLoopAddSource(loop, source, CFRunLoopMode(mode))
+        defer {
+            CFRunLoopRemoveSource(loop, source, CFRunLoopMode(mode))
+            CFMachPortInvalidate(tap)
+        }
+        for event in [down, up] {
+            pending = event
+            event.post(tap: .cgSessionEventTap)
+            CFRunLoopRunInMode(CFRunLoopMode(mode), 0.15, false)
+            if pending != nil {
+                // Always release a possibly delivered mouse-down.
+                up.postToPid(pid)
+                return false
+            }
+            if event === down { Thread.sleep(forTimeInterval: 0.05) }
+        }
+        return true
+    }
+}
+
 extension ExtrasScanner {
-    /// Only address a live, unambiguous extra. Resolve it again after the
-    /// collapsed group has finished expanding and target the real divider edge.
+    static var inputSettled: Bool {
+        let flags = CGEventSource.flagsState(.combinedSessionState)
+        return flags.intersection([.maskCommand, .maskAlternate, .maskControl, .maskShift]).isEmpty
+            && !CGEventSource.buttonState(.combinedSessionState, button: .left)
+            && !CGEventSource.buttonState(.combinedSessionState, button: .right)
+            && CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: .mouseMoved) >= 0.1
+    }
+
     static func move(_ item: Extra, hidden: Bool, at edge: Boundary, dividerWidth: CGFloat,
-                     dividerID: Int64, visibleStrip: CGRect, slot: VisibleSlot?) -> Bool {
+                     dividerID: Int64, visibleStrip: CGRect, slot: VisibleSlot?, outside: CGPoint) -> MoveResult {
         guard Access.granted, edge.safeToFold,
               let current = targets(for: item.owner).first(where: { $0.item.id == item.id }),
-              let start = current.item.center, let side = edge.isLeft(start) else { return false }
-        if side == hidden && slot == nil { return false }
+              let start = current.item.center, edge.isLeft(start) != nil else { return .missing }
+        let anchors = (slot?.neighbours ?? []).compactMap { anchor in
+            targets(for: anchor.owner).first { $0.item.id == anchor.id }?.item
+        }
+        guard anchors.count == (slot?.neighbours.count ?? 0),
+              anchors.allSatisfy({ edge.isLeft($0.center) == false }) else { return .missing }
+        if MoveCheck.confirmed(current.item, hidden: hidden, slot: slot, observed: anchors, edge: edge) { return .sent }
         let windows = StatusWindow.visible()
         guard visibleStrip.contains(start),
-              let window = StatusWindow.match(current.item, in: windows),
-              let source = CGEventSource(stateID: .hidSystemState),
-              !CGEventSource.buttonState(.combinedSessionState, button: .left) else { return false }
+              let window = StatusWindow.match(current.item, in: windows) else { return .missing }
         let distance = max(1, dividerWidth / 2 - 1)
         var end = CGPoint(x: edge.divider.x + (hidden ? -distance : distance), y: edge.divider.y)
         var destination = dividerID
         if let slot, !slot.neighbours.isEmpty {
-            // Status windows may have moved since the editor was opened.
-            // Prefer the trailing edge of the previous item, or use the
-            // leading edge of the next one if the previous one is unavailable.
-            for anchor in slot.neighbours where anchor.available {
-                guard let live = targets(for: anchor.owner).first(where: { $0.item.id == anchor.id }),
-                      edge.isLeft(live.item.center) == false,
-                      let target = StatusWindow.match(live.item, in: windows),
+            for anchor in anchors {
+                guard let target = StatusWindow.match(anchor, in: windows),
                       target.id != window.id, target.rect.width >= 6 else { continue }
                 let x = anchor.id == slot.left?.id ? target.rect.maxX - 2 : target.rect.minX + 2
                 let point = CGPoint(x: x, y: target.rect.midY)
@@ -264,34 +328,49 @@ extension ExtrasScanner {
                 end = point
                 break
             }
-            if destination == dividerID && slot.left != nil { return false }
+            if destination == dividerID { return .missing }
         }
-        guard visibleStrip.contains(end), destination > 0 else { return false }
-        let steps = 8
-        let events: [CGEvent] = (0...(steps + 1)).compactMap { index in
-            let type: CGEventType = index == 0 ? .leftMouseDown : (index > steps ? .leftMouseUp : .leftMouseDragged)
-            let t = CGFloat(min(index, steps)) / CGFloat(steps)
-            let p = CGPoint(x: start.x + (end.x - start.x) * t, y: start.y + (end.y - start.y) * t)
-            guard let event = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: p,
-                                      mouseButton: .left) else { return nil }
-            let target = type == .leftMouseUp ? destination : window.id
-            event.flags = type == .leftMouseUp ? [] : .maskCommand
+        guard visibleStrip.contains(end), destination > 0 else { return .unavailable }
+        guard let source = CGEventSource(stateID: .hidSystemState) else { return .deliveryFailed }
+        source.localEventsSuppressionInterval = 0
+        func event(_ type: CGEventType, at point: CGPoint, target: Int64) -> CGEvent? {
+            guard let event = CGEvent(mouseEventSource: source, mouseType: type,
+                                      mouseCursorPosition: point, mouseButton: .left) else { return nil }
+            event.flags = type == .leftMouseDown ? .maskCommand : []
+            event.setIntegerValueField(.eventSourceUserData, value: Int64.random(in: 1...Int64.max))
             event.setIntegerValueField(.eventTargetUnixProcessID, value: Int64(window.pid))
             event.setIntegerValueField(.mouseEventWindowUnderMousePointer, value: target)
             event.setIntegerValueField(.mouseEventWindowUnderMousePointerThatCanHandleThisEvent, value: target)
-            // Some AppKit status hosts also read the window number from this
-            // undocumented Quartz field. It is only a hint. Recheck via AX.
-            if let windowNumber = CGEventField(rawValue: 0x33) {
-                event.setIntegerValueField(windowNumber, value: target)
+            if let field = CGEventField(rawValue: 0x33) {
+                event.setIntegerValueField(field, value: target)
             }
-            event.setIntegerValueField(.mouseEventClickState, value: 1)
             return event
         }
-        guard events.count == steps + 2 else { return false }
-        for event in events {
-            event.postToPid(window.pid)
-            Thread.sleep(forTimeInterval: 0.016)
+        // An offscreen press targets the window by ID without clicking the app below the pointer.
+        guard let down = event(.leftMouseDown, at: outside, target: window.id),
+              let up = event(.leftMouseUp, at: end, target: destination) else { return .deliveryFailed }
+        guard inputSettled, Access.granted,
+              NSRunningApplication.current.isActive else { return .busy }
+        let original = CGEvent(source: nil)?.location
+        defer {
+            if let original, let point = CGEvent(source: nil)?.location, point == end || point == outside {
+                CGWarpMouseCursorPosition(original)
+            }
         }
+        return MoveRelay(pid: window.pid).deliver(down: down, up: up) ? .sent : .deliveryFailed
+    }
+}
+
+struct MoveCheck {
+    private var remaining = 5
+
+    mutating func beginAttempt() -> Bool {
+        guard remaining > 0 else { return false }
+        remaining -= 1
         return true
+    }
+
+    static func confirmed(_ item: Extra, hidden: Bool, slot: VisibleSlot?, observed: [Extra], edge: Boundary) -> Bool {
+        edge.isLeft(item.center) == hidden && (slot?.contains(item, in: observed, at: edge) ?? true)
     }
 }

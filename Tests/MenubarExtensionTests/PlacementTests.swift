@@ -61,30 +61,19 @@ final class PlacementTests: XCTestCase {
         XCTAssertNil(StatusWindow.match(missing, in: [window]))
     }
 
-    func testUpgradeShortcutPersistenceAndManualMove() throws {
-        let v1 = Data(#"{"folded":false,"hidden":[],"order":[],"owners":{}}"#.utf8)
-        var layout = try JSONDecoder().decode(BarCore.Layout.self, from: v1)
+    func testMoveRequiresMeasuredDestinationAndStopsAfterFiveAttempts() {
         let edge = Boundary(divider: CGPoint(x: 100, y: 16), toggle: CGPoint(x: 140, y: 16), tolerance: 8)
-        let a = extra("a", x: 65)
-        let b = extra("b", x: 185)
-        layout.measure([a,b], at: edge)
-        layout.addShortcut(b)
-        layout.move(b.id, to: 0, among: [a,b])
-        layout = try JSONDecoder().decode(BarCore.Layout.self, from: JSONEncoder().encode(layout))
-        layout.measure([a,b], at: edge)
-        XCTAssertEqual(layout.hidden, [a.id])
-        XCTAssertTrue(layout.isShortcut(b.id))
-        XCTAssertEqual(layout.row(from: [a,b]).map(\.id), ["b", "a"])
-        var removed = layout
-        removed.forget(b.id)
-        XCTAssertFalse(removed.inRow(b.id))
-        XCTAssertFalse(removed.order.contains(b.id))
-        let moved = extra("b", x: 76)
-        layout.measure([moved], at: edge)
-        XCTAssertTrue(layout.hidden.contains(b.id))
-        XCTAssertFalse(layout.isShortcut(b.id))
-        XCTAssertEqual(layout.row(from: [a,moved]).map(\.id), ["b", "a"])
-        layout.measure([b], at: edge)
-        XCTAssertFalse(layout.inRow(b.id))
+        let visible = extra("a", x: 180)
+        let hidden = extra("a", x: 70)
+        var attempts = MoveCheck()
+        for _ in 0..<5 {
+            XCTAssertTrue(attempts.beginAttempt())
+            XCTAssertFalse(MoveCheck.confirmed(visible, hidden: true, slot: nil, observed: [visible], edge: edge))
+            XCTAssertTrue(MoveCheck.confirmed(hidden, hidden: true, slot: nil, observed: [hidden], edge: edge))
+        }
+        XCTAssertFalse(attempts.beginAttempt())
+        let slot = VisibleSlot(in: [extra("b", x: 150)], excluding: "a", index: 0)
+        XCTAssertFalse(MoveCheck.confirmed(visible, hidden: false, slot: slot, observed: slot.neighbours, edge: edge))
+        XCTAssertTrue(MoveCheck.confirmed(extra("a", x: 130), hidden: false, slot: slot, observed: slot.neighbours, edge: edge))
     }
 }

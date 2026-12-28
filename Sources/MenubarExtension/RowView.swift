@@ -3,19 +3,31 @@ import SwiftUI
 import BarCore
 
 enum Artwork {
-    /// A valid NSImage may still be fully transparent. Check a tiny copy of the
-    /// application artwork in memory. No screen or window pixels are requested.
+    /// A valid NSImage may still be fully transparent.
     static func hasPixels(_ image: NSImage) -> Bool {
+        rendering(for: image) != nil
+    }
+
+    static func rendering(for image: NSImage) -> Image.TemplateRenderingMode? {
         guard image.isValid, image.size.width > 0, image.size.height > 0,
               let source = image.cgImage(forProposedRect: nil, context: nil, hints: nil),
               let context = CGContext(
                 data: nil, width: 16, height: 16, bitsPerComponent: 8, bytesPerRow: 64,
                 space: CGColorSpaceCreateDeviceRGB(),
                 bitmapInfo: CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.premultipliedLast.rawValue
-              ), let bytes = context.data?.assumingMemoryBound(to: UInt8.self) else { return false }
+              ), let bytes = context.data?.assumingMemoryBound(to: UInt8.self) else { return nil }
         context.clear(CGRect(x: 0, y: 0, width: 16, height: 16))
         context.draw(source, in: CGRect(x: 0, y: 0, width: 16, height: 16))
-        return stride(from: 3, to: 1024, by: 4).contains { bytes[$0] > 24 }
+        var visible = false
+        var transparent = false
+        for i in stride(from: 0, to: 1024, by: 4) {
+            guard bytes[i + 3] > 24 else { transparent = true; continue }
+            visible = true
+            let (r, g, b) = (bytes[i], bytes[i + 1], bytes[i + 2])
+            if max(r, g, b) - min(r, g, b) > 12 { return .original }
+        }
+        // White menu bar glyphs must remain visible against a light editor.
+        return visible ? (transparent ? .template : .original) : nil
     }
 }
 
@@ -27,8 +39,9 @@ struct Badge: View {
 
     var body: some View {
         Group {
-            if let icon = bar.image(for: item.owner) {
-                Image(nsImage: icon).resizable().interpolation(.high).scaledToFit()
+            if let icon = bar.image(for: item) {
+                Image(nsImage: icon).renderingMode(icon.isTemplate ? .template : .original)
+                    .resizable().interpolation(.high).scaledToFit()
             } else {
                 RoundedRectangle(cornerRadius: side * 0.26, style: .continuous)
                     .fill(Color.indigo.gradient)
@@ -40,13 +53,6 @@ struct Badge: View {
             }
         }
         .frame(width: side, height: side)
-        .overlay(alignment: .bottomLeading) {
-            if bar.layout.isShortcut(item.id) {
-                Image(systemName: "link.circle.fill")
-                    .symbolRenderingMode(.palette).foregroundStyle(.white, .blue)
-                    .font(.system(size: 15)).offset(x: -2, y: 2)
-            }
-        }
         .overlay(alignment: .bottomTrailing) {
             if !item.available {
                 Image(systemName: "exclamationmark.circle.fill")
@@ -59,9 +65,8 @@ struct Badge: View {
 }
 
 extension Extra {
-    @MainActor func help(in bar: BarController) -> String {
-        [title, detail, bar.layout.isShortcut(id) ? "Shortcut, original may still be visible" : "",
-         available ? "" : "Temporarily unavailable"]
+    var help: String {
+        [title, detail, available ? "" : "Temporarily unavailable"]
             .filter { !$0.isEmpty }.joined(separator: " · ")
     }
 }
@@ -98,8 +103,8 @@ struct RowView: View {
                             .background(hovered == item.id ? Color.accentColor.opacity(0.15) : Color.clear,
                                         in: RoundedRectangle(cornerRadius: 9))
                             .onHover { inside in hovered = inside ? item.id : nil }
-                            .accessibilityLabel(item.help(in: bar))
-                            .help(item.help(in: bar))
+                            .accessibilityLabel(item.help)
+                            .help(item.help)
                             .contextMenu {
                                 Button("Open Menu") { bar.open(item) }
                                 Button("Open Context Menu") { bar.open(item, contextMenu: true) }
