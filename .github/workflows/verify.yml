@@ -1,0 +1,23 @@
+name: Verify Menubar Extension
+on:
+  push:
+    branches: [main, 'build/**']
+    paths: ['**.swift', 'VERSION', 'Resources/**', 'scripts/**', '.github/workflows/verify.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: verify-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  verify:
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Build and test on macOS
+        run: swift test
+      - name: Check the universal app, disk image and archive without release credentials
+        run: bash scripts/package.sh

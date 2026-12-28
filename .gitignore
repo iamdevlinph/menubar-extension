@@ -5,3 +5,15 @@ build/
 dist/
 xcuserdata/
 *.xcuserstate
+.env
+.env.*
+*.p12
+*.pfx
+*.key
+*.pem
+*.mobileprovision
+*.cer
+*.keychain*
+*.provisionprofile
+*.log
+*.xcarchive/
