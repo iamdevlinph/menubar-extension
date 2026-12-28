@@ -171,45 +171,76 @@ private final class ScanBuffer: @unchecked Sendable {
     }
 }
 
+/// Reconcile Accessibility identity with the actual on-screen status window.
+/// Some releases of macOS host third-party extras in Control Center.
+struct StatusWindow: Equatable, Sendable {
+    let id: Int64
+    let pid: Int32
+    let rect: CGRect
+    let hosted: Bool
+
+    static func visible() -> [StatusWindow] {
+        let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements],
+                                                kCGNullWindowID) as? [[String: Any]] ?? []
+        let hosts = Set(NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.controlcenter")
+            .map(\.processIdentifier))
+        return list.compactMap { info in
+            guard let pid = info[kCGWindowOwnerPID as String] as? Int32,
+                  let id = info[kCGWindowNumber as String] as? Int64,
+                  let layer = info[kCGWindowLayer as String] as? Int,
+                  layer >= Int(CGWindowLevelForKey(.mainMenuWindow)),
+                  layer <= Int(CGWindowLevelForKey(.statusWindow)),
+                  let bounds = info[kCGWindowBounds as String] as? [String: Any],
+                  let rect = CGRect(dictionaryRepresentation: bounds as CFDictionary),
+                  !rect.isEmpty, rect.height <= 60, rect.width <= 480 else { return nil }
+            return StatusWindow(id: id, pid: pid, rect: rect, hosted: hosts.contains(pid))
+        }
+    }
+
+    static func match(_ item: Extra, in windows: [StatusWindow]) -> StatusWindow? {
+        guard item.available, let start = item.center else { return nil }
+        let matches = windows.filter {
+            ($0.pid == item.owner.pid || $0.hosted) && $0.rect.contains(start)
+                && abs($0.rect.midX - start.x) <= 3 && abs($0.rect.midY - start.y) <= 5
+        }
+        return matches.count == 1 ? matches.first : nil
+    }
+}
+
 extension ExtrasScanner {
-    /// Re-resolve the target by its stable identity just before a user-requested
-    /// move. Only address a visible status window belonging to that exact process.
-    static func move(_ item: Extra, hidden: Bool, at edge: Boundary) -> Bool {
+    /// Only address a live, unambiguous extra. Resolve it again after the
+    /// collapsed group has finished expanding and target the real divider edge.
+    static func move(_ item: Extra, hidden: Bool, at edge: Boundary, dividerWidth: CGFloat,
+                     dividerID: Int64, visibleStrip: CGRect) -> Bool {
         guard Access.granted, edge.safeToFold,
               let current = targets(for: item.owner).first(where: { $0.item.id == item.id }),
               let start = current.item.center, let side = edge.isLeft(start) else { return false }
         if side == hidden { return true }
-        guard let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements],
-                                                        kCGNullWindowID) as? [[String: Any]],
-              let source = CGEventSource(stateID: .combinedSessionState),
+        guard visibleStrip.contains(start),
+              let window = StatusWindow.match(current.item, in: StatusWindow.visible()),
+              let source = CGEventSource(stateID: .hidSystemState),
               !CGEventSource.buttonState(.combinedSessionState, button: .left) else { return false }
-        let ids: [Int64] = windows.compactMap { info in
-            guard info[kCGWindowOwnerPID as String] as? Int32 == item.owner.pid,
-                  let layer = info[kCGWindowLayer as String] as? Int,
-                  layer >= Int(CGWindowLevelForKey(.mainMenuWindow)),
-                  let bounds = info[kCGWindowBounds as String] as? [String: Any],
-                  let rect = CGRect(dictionaryRepresentation: bounds as CFDictionary),
-                  rect.contains(start), rect.height <= 60 else { return nil }
-            return info[kCGWindowNumber as String] as? Int64
-        }
-        guard ids.count == 1, let window = ids.first else { return false }
-        let end = CGPoint(x: edge.divider.x + (hidden ? -11 : 11), y: start.y)
+        let distance = max(1, dividerWidth / 2 - 1)
+        let end = CGPoint(x: edge.divider.x + (hidden ? -distance : distance), y: edge.divider.y)
+        guard visibleStrip.contains(end), dividerID > 0 else { return false }
         let steps = 8
         let events: [CGEvent] = (0...(steps + 1)).compactMap { index in
             let type: CGEventType = index == 0 ? .leftMouseDown : (index > steps ? .leftMouseUp : .leftMouseDragged)
             let t = CGFloat(min(index, steps)) / CGFloat(steps)
-            let p = CGPoint(x: start.x + (end.x - start.x) * t, y: start.y)
+            let p = CGPoint(x: start.x + (end.x - start.x) * t, y: start.y + (end.y - start.y) * t)
             guard let event = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: p,
                                       mouseButton: .left) else { return nil }
-            event.flags = .maskCommand
-            event.setIntegerValueField(.mouseEventWindowUnderMousePointer, value: window)
-            event.setIntegerValueField(.mouseEventWindowUnderMousePointerThatCanHandleThisEvent, value: window)
+            let target = type == .leftMouseUp ? dividerID : window.id
+            event.flags = type == .leftMouseUp ? [] : .maskCommand
+            event.setIntegerValueField(.eventTargetUnixProcessID, value: Int64(window.pid))
+            event.setIntegerValueField(.mouseEventWindowUnderMousePointer, value: target)
+            event.setIntegerValueField(.mouseEventWindowUnderMousePointerThatCanHandleThisEvent, value: target)
             event.setIntegerValueField(.mouseEventClickState, value: 1)
             return event
         }
         guard events.count == steps + 2 else { return false }
         for event in events {
-            event.postToPid(item.owner.pid)
+            event.postToPid(window.pid)
             Thread.sleep(forTimeInterval: 0.016)
         }
         return true

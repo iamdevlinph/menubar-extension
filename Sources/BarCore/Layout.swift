@@ -71,17 +71,31 @@ public struct Layout: Codable, Equatable, Sendable {
     public var folded = false
     public private(set) var hidden: Set<String> = []
     public private(set) var order: [String] = []
+    // Optional for layouts saved by 1.0.0. A shortcut is an explicit tray entry,
+    // never evidence that the native menu extra has moved.
+    private var shortcuts: Set<String>?
     // Keep stable identifiers, never an AX title or a live accessibility handle.
     private var owners: [String: String] = [:]
 
     public init() {}
 
     public func inRow(_ id: String) -> Bool {
-        hidden.contains(id)
+        hidden.contains(id) || isShortcut(id)
     }
 
+    public func isShortcut(_ id: String) -> Bool {
+        shortcuts?.contains(id) == true
+    }
+
+    public mutating func addShortcut(_ item: Extra) {
+        guard item.available, !hidden.contains(item.id) else { return }
+        if shortcuts == nil { shortcuts = [] }
+        shortcuts?.insert(item.id)
+        remember(item)
+    }
 
     public mutating func forget(_ id: String) {
+        shortcuts?.remove(id)
         hidden.remove(id)
         owners.removeValue(forKey: id)
         order.removeAll { $0 == id }
@@ -99,7 +113,13 @@ public struct Layout: Codable, Equatable, Sendable {
     public mutating func measure(_ items: [Extra], at edge: Boundary) {
         for item in items where item.available {
             guard let isLeft = edge.isLeft(item.center) else { continue }
-            if isLeft { hidden.insert(item.id) } else { hidden.remove(item.id) }
+            if isLeft {
+                // A later native drag replaces a shortcut in its existing slot.
+                shortcuts?.remove(item.id)
+                hidden.insert(item.id)
+            } else {
+                hidden.remove(item.id)
+            }
             remember(item)
         }
     }

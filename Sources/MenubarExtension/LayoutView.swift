@@ -7,7 +7,7 @@ struct LayoutView: View {
     var body: some View {
         VStack(spacing: 15) {
             Picker("View", selection: Binding(get: { bar.pane }, set: { bar.select($0) })) {
-                Label("Layout", systemImage: "square.grid.2x2").tag(Pane.layout)
+                Label("Arrange Icons", systemImage: "square.grid.2x2").tag(Pane.layout)
                 Label("Settings", systemImage: "gearshape").tag(Pane.settings)
                 Label("About", systemImage: "info.circle").tag(Pane.about)
             }
@@ -16,13 +16,27 @@ struct LayoutView: View {
             switch bar.pane {
             case .layout:
                 if bar.trusted {
-                    Text("Drag to rearrange or click to switch groups. You can also ⌘-drag original icons across │ in the menu bar.")
-                        .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    VStack(spacing: 5) {
+                        if bar.optionDragEnabled {
+                            Text("Hold ⌥ Option and drag an icon down from the top of your screen.")
+                                .font(.headline)
+                        }
+                        Text("Or click an icon below to switch groups. Drag to reorder the tray.")
+                            .font(.callout).foregroundStyle(.secondary)
+                        HStack {
+                            Button("Show Tray") { bar.showTray() }
+                            Button("Restore Controls") { bar.restoreControls() }
+                                .help("Move this app’s arrow and divider near the clock. Review the groups before clicking Done.")
+                            Menu("More") {
+                                Button("Use Menu Bar Order") { bar.nativeOrder() }.disabled(bar.layout.order.isEmpty)
+                                Button("Quit Menubar Extension") { bar.quit() }
+                            }.fixedSize()
+                        }.disabled(bar.moving || bar.folding)
+                    }
                     IconBoard(bar: bar, editing: true)
                     HStack(spacing: 10) {
                         Button("Refresh") { bar.manualRefresh() }.disabled(bar.scanning)
-                        Button("Use Menu Bar Order") { bar.nativeOrder() }.disabled(bar.layout.order.isEmpty)
-                        if bar.scanning || bar.moving { ProgressView().controlSize(.small) }
+                        if bar.moving { ProgressView().controlSize(.small) }
                         Spacer()
                         Button("Keep Visible") { bar.keepVisible() }
                             .help("Leave all original icons visible")
@@ -30,7 +44,8 @@ struct LayoutView: View {
                             .disabled(!bar.correctlyPlaced || bar.folding)
                     }.disabled(bar.moving)
                     if !bar.correctlyPlaced && !bar.scanning && !bar.moving {
-                        Text("Place │ to the left of the arrow in the same menu bar.").foregroundStyle(.secondary)
+                        Text("Can’t see the arrow? Use Restore Controls to place both controls near the clock.")
+                            .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     }
                 } else {
                     VStack(spacing: 13) {
@@ -89,6 +104,7 @@ private struct SettingsPane: View {
                     Button("Allow in Login Items…") { login.openLoginItems() }
                 }
                 Toggle("Show names in the tray", isOn: $bar.names)
+                Toggle("Option-drag from the menu bar", isOn: $bar.optionDragEnabled)
                 if bar.updates.isConfigured {
                     Toggle("Automatically check for and install updates",
                            isOn: Binding(get: { bar.automaticallyUpdates }, set: { bar.setAutomaticUpdates($0) }))
