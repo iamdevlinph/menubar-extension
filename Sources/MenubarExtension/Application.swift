@@ -105,7 +105,6 @@ final class BarController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
         if !trusted || saved == nil {
             if !loginLaunch { arrange() }
         } else {
-            folding = layout.folded
             rescanSoon()
         }
     }
@@ -395,19 +394,27 @@ final class BarController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
         refresh()
     }
 
-    func refresh() {
-        let allowed = Access.granted
+    func reconcileAccess(_ allowed: Bool) {
         if trusted != allowed { trusted = allowed }
-        guard allowed else {
-            closeTray()
-            if folded || folding { showOriginals() }
-            if !items.isEmpty { items = [] }
-            iconCache.removeAll()
-            captureTask?.cancel()
-            artwork = MenuBarArtwork()
+        if allowed {
+            // A replacement build may receive Accessibility only after launch.
+            if layout.folded && !folded && !folding && !moving {
+                moveLog.notice("Restoring saved hidden group")
+                folding = true
+            }
             return
         }
-        guard !moving else { return }
+        closeTray()
+        if folded || folding { showOriginals() }
+        if !items.isEmpty { items = [] }
+        iconCache.removeAll()
+        captureTask?.cancel()
+        artwork = MenuBarArtwork()
+    }
+
+    func refresh() {
+        reconcileAccess(Access.granted)
+        guard trusted, !moving else { return }
         guard !scanning else {
             scanAgain = true
             return
@@ -477,7 +484,7 @@ final class BarController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
             let pending = captureTask
             Task { @MainActor in
                 await pending?.value
-                guard folding, epoch == generation, !scanning, pending?.isCancelled != true else { return }
+                guard folding, epoch == generation, !scanning, pending == captureTask else { return }
                 finishFolding(at: boundary())
             }
         }
@@ -625,6 +632,7 @@ final class BarController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
                 failOpen()
                 return
             }
+            moveLog.notice("Hidden group confirmed")
             layout.folded = true
             save()
         }

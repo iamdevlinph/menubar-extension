@@ -6,6 +6,27 @@ import XCTest
 final class EditorTests: XCTestCase {
     private let viewport = CGRect(x: 20, y: 60, width: 270, height: 60)
 
+    @MainActor
+    func testRestoresHiddenGroupAfterLateAccessibilityGrant() {
+        var layout = BarCore.Layout()
+        layout.folded = true
+        let bar = BarController(login: .preview, initialLayout: layout)
+        bar.reconcileAccess(false)
+        XCTAssertFalse(bar.folding)
+        XCTAssertTrue(bar.layout.folded)
+        bar.reconcileAccess(true)
+        XCTAssertTrue(bar.folding)
+        bar.reconcileAccess(false)
+        XCTAssertFalse(bar.folding)
+        bar.reconcileAccess(true)
+        XCTAssertTrue(bar.folding)
+
+        let revealed = BarController(login: .preview)
+        revealed.reconcileAccess(false)
+        revealed.reconcileAccess(true)
+        XCTAssertFalse(revealed.folding)
+    }
+
     func testRowFadesFollowHiddenIconsAndResizing() {
         func edges(_ x: CGFloat, _ width: CGFloat = 480) -> ScrollEdges {
             ScrollEdges(row: CGRect(x: x, y: 70, width: width, height: 40), viewport: viewport)
