@@ -1,4 +1,5 @@
 import Foundation
+import CoreGraphics
 
 /// A running process that can own more than one menu extra.
 public struct Owner: Hashable, Sendable {

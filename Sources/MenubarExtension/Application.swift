@@ -535,7 +535,7 @@ extension BarController {
                edge.isLeft(current.center) == hidden {
                 if let i = items.firstIndex(where: { $0.id == item.id }) { items[i] = current }
                 layout.measure([current], at: edge)
-                if hidden { layout.move(item.id, to: index ?? max(0, row.count - 1), among: items) }
+                if hidden { move(item, to: index ?? max(0, row.count - 1)) }
                 save()
                 if refold { hideLeftSide() } else { refresh() }
             } else {
