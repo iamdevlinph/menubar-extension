@@ -1,0 +1,47 @@
+import AppKit
+import SwiftUI
+import BarCore
+import XCTest
+@testable import MenubarExtension
+
+final class ArtworkTests: XCTestCase {
+    func testTransparentArtworkUsesFallbackAndVisibleArtworkDoesNot() async {
+        await MainActor.run {
+            let blank = NSImage(size: NSSize(width: 32, height: 32), flipped: false) { _ in true }
+            let painted = NSImage(size: NSSize(width: 32, height: 32), flipped: false) { rect in
+                NSColor.purple.setFill()
+                rect.fill()
+                return true
+            }
+            XCTAssertFalse(Artwork.hasPixels(blank))
+            XCTAssertTrue(Artwork.hasPixels(painted))
+        }
+    }
+}
+
+
+extension ArtworkTests {
+    func testNativeTrayUsesTwoRowsAndGrowsForNames() async {
+        await MainActor.run {
+            _ = NSApplication.shared
+            let owner = Owner(key: "sample", pid: 2_000_000, name: "Sample")
+            let items = (0..<8).map {
+                Extra(id: "icon-\($0)", owner: owner, title: "Sample \($0)", center: CGPoint(x: $0 * 20, y: 10))
+            }
+            var layout = BarCore.Layout()
+            layout.measure(items, at: Boundary(divider: CGPoint(x: 200, y: 10),
+                                               toggle: CGPoint(x: 220, y: 10), tolerance: 5))
+            let bar = BarController(login: .preview, initialItems: items, initialLayout: layout)
+            let original = UserDefaults.standard.object(forKey: "showNames")
+            defer { UserDefaults.standard.set(original, forKey: "showNames") }
+            bar.names = false
+            let compact = NSHostingView(rootView: RowView(bar: bar)).fittingSize
+            XCTAssertEqual(compact.width, 220, accuracy: 2)
+            XCTAssertEqual(compact.height, 116, accuracy: 2)
+            bar.names = true
+            let labeled = NSHostingView(rootView: RowView(bar: bar)).fittingSize
+            XCTAssertGreaterThan(labeled.width, compact.width)
+            XCTAssertGreaterThan(labeled.height, compact.height)
+        }
+    }
+}

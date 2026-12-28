@@ -1,5 +1,4 @@
 import SwiftUI
-import ServiceManagement
 
 @MainActor
 struct LayoutView: View {
@@ -7,7 +6,7 @@ struct LayoutView: View {
 
     var body: some View {
         VStack(spacing: 15) {
-            Picker("View", selection: Binding(get: { bar.pane }, set: bar.select)) {
+            Picker("View", selection: Binding(get: { bar.pane }, set: { bar.select($0) })) {
                 Label("Layout", systemImage: "square.grid.2x2").tag(Pane.layout)
                 Label("Settings", systemImage: "gearshape").tag(Pane.settings)
                 Label("About", systemImage: "info.circle").tag(Pane.about)
@@ -47,7 +46,7 @@ struct LayoutView: View {
                     }.frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             case .settings:
-                SettingsPane(bar: bar, shortcut: bar.shortcuts)
+                SettingsPane(bar: bar, shortcut: bar.shortcuts, login: bar.login)
             case .about:
                 AboutView(updates: bar.updates)
             }
@@ -62,6 +61,7 @@ struct LayoutView: View {
 private struct SettingsPane: View {
     @ObservedObject var bar: BarController
     @ObservedObject var shortcut: ShortcutController
+    @ObservedObject var login: LoginItem
     var body: some View {
         Form {
             Section("Keyboard shortcut") {
@@ -80,15 +80,18 @@ private struct SettingsPane: View {
                 }
             }
             Section("General") {
-                Toggle("Open at login", isOn: Binding(
-                    get: { bar.login == .enabled || bar.login == .requiresApproval }, set: bar.setLogin))
-                if bar.login == .requiresApproval {
-                    Button("Allow in Login Items…") { SMAppService.openSystemSettingsLoginItems() }
+                Toggle(isOn: Binding(get: { login.isRegistered }, set: { login.setEnabled($0) })) {
+                    Text("Start at login")
+                    Text(login.message ?? "Start quietly in the menu bar when you sign in.")
+                        .font(.callout).foregroundStyle(.secondary)
+                }
+                if login.requiresApproval {
+                    Button("Allow in Login Items…") { login.openLoginItems() }
                 }
                 Toggle("Show names in the tray", isOn: $bar.names)
                 if bar.updates.isConfigured {
                     Toggle("Automatically check for and install updates",
-                           isOn: Binding(get: { bar.automaticallyUpdates }, set: bar.setAutomaticUpdates))
+                           isOn: Binding(get: { bar.automaticallyUpdates }, set: { bar.setAutomaticUpdates($0) }))
                 }
             }
         }.formStyle(.grouped).toggleStyle(.switch)

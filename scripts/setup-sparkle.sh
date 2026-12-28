@@ -7,8 +7,8 @@ repo=iamdevlinph/menubar-extension
 account=ph.devlin.MenubarExtension
 [[ $(uname -s) == Darwin ]] || { echo "Run on a Mac with a login Keychain." >&2; exit 1; }
 [[ $(gh api user --jq .login) == iamdevlinph ]] || { echo "Sign in to GitHub CLI as the project owner." >&2; exit 1; }
-existing=$(gh variable list --repo "$repo" --json name,value --jq '.[] | select(.name == "SPARKLE_PUBLIC_KEY") | .value')
-names=$(gh secret list --repo "$repo" --json name --jq '.[].name')
+existing=$(gh variable list --repo "$repo" --env macos-release --json name,value --jq '.[] | select(.name == "SPARKLE_PUBLIC_KEY") | .value')
+names=$(gh secret list --repo "$repo" --env macos-release --json name --jq '.[].name')
 if grep -Fxq SPARKLE_PRIVATE_KEY <<< "$names"; then
     [[ -n "$existing" ]] || { echo "Existing secret has no public key. Check repository settings." >&2; exit 1; }
     echo "Sparkle is already configured. No keys changed."
@@ -35,7 +35,7 @@ fi
 "$keys" --account "$account" -x "$tmp/key"
 test -s "$tmp/key"
 if [[ -z "$existing" ]]; then
-    gh variable set SPARKLE_PUBLIC_KEY --repo "$repo" --body "$public"
+    gh variable set SPARKLE_PUBLIC_KEY --repo "$repo" --env macos-release --body "$public"
 fi
-gh secret set SPARKLE_PRIVATE_KEY --repo "$repo" < "$tmp/key"
+gh secret set SPARKLE_PRIVATE_KEY --repo "$repo" --env macos-release < "$tmp/key"
 echo "Sparkle is configured. Keep an encrypted backup of the MenubarExtension signing key in your login Keychain."

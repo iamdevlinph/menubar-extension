@@ -1,7 +1,6 @@
 import AppKit
 import BarCore
 import Combine
-import ServiceManagement
 import Sparkle
 import SwiftUI
 
@@ -9,7 +8,7 @@ import SwiftUI
 struct MenubarExtension {
     @MainActor static func main() {
         let application = NSApplication.shared
-        let controller = BarController()
+        let controller = BarController(login: LoginItem())
         application.setActivationPolicy(.accessory)
         application.delegate = controller
         withExtendedLifetime(controller) { application.run() }
@@ -30,6 +29,7 @@ final class BarController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     private var scanAgain = false
     private var generation = 0
     private var restoreOnClose = false
+    private var dismissClick: TimeInterval?
     private var iconCache: [Owner: NSImage] = [:]
     private var acting = false
     private var updater: SPUStandardUpdaterController?
@@ -46,7 +46,7 @@ final class BarController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     @Published private(set) var items: [Extra] = []
     @Published private(set) var layout = BarCore.Layout()
     @Published private(set) var warning: String?
-    @Published private(set) var login = SMAppService.mainApp.status
+    let login: LoginItem
     @Published private(set) var automaticallyUpdates = false
     @Published private(set) var correctlyPlaced = false
     @Published private(set) var pane: Pane = .layout
@@ -57,7 +57,15 @@ final class BarController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     var row: [Extra] { layout.row(from: items) }
     var otherItems: [Extra] { items.filter { !layout.inRow($0.id) } }
 
+    init(login: LoginItem, initialItems: [Extra] = [], initialLayout: BarCore.Layout = .init()) {
+        self.login = login
+        super.init()
+        items = initialItems
+        layout = initialLayout
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
+        let loginLaunch = LoginItem.wasLaunchedAtLogin(NSAppleEventManager.shared().currentAppleEvent)
         let saved = UserDefaults.standard.data(forKey: Self.storageKey)
             .flatMap { try? JSONDecoder().decode(BarCore.Layout.self, from: $0) }
         if let saved { layout = saved }
@@ -65,8 +73,9 @@ final class BarController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         observeChanges()
         shortcuts.start { [weak self] in self?.toggleTray() }
         startUpdates()
-        if !trusted || saved == nil { arrange() }
-        else {
+        if !trusted || saved == nil {
+            if !loginLaunch { arrange() }
+        } else {
             folding = layout.folded
             rescanSoon()
         }
@@ -187,11 +196,16 @@ final class BarController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
 
     @objc private func statusClick() {
         let event = NSApp.currentEvent
+        let dismissed = dismissClick
+        dismissClick = nil
         if event?.type == .rightMouseUp || event?.modifierFlags.contains(.control) == true {
             popover.performClose(nil)
             showMenu()
         } else if event?.modifierFlags.contains(.option) == true { arrange() }
-        else { toggleTray() }
+        else if let dismissed, let event, event.timestamp - dismissed < 0.6 {
+            // A transient popover can close on mouse-down before this mouse-up.
+            return
+        } else { toggleTray() }
     }
 
     @objc func toggleTray() {
@@ -211,6 +225,12 @@ final class BarController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         popover.contentViewController = content
         popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
         updateArrow(open: popover.isShown)
+    }
+
+    func popoverWillClose(_ notification: Notification) {
+        guard let event = NSApp.currentEvent, event.type == .leftMouseDown,
+              let window = toggle.button?.window, window.frame.contains(NSEvent.mouseLocation) else { return }
+        dismissClick = event.timestamp
     }
 
     func popoverDidClose(_ notification: Notification) {
@@ -275,13 +295,14 @@ final class BarController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             window.setFrameAutosaveName("MenubarExtension.Preferences")
             editor = window
         }
-        login = SMAppService.mainApp.status
+        login.refresh()
         NSApp.activate()
         editor?.deminiaturize(nil)
         editor?.makeKeyAndOrderFront(nil)
     }
 
     func windowShouldClose(_ sender: NSWindow) -> Bool { !moving }
+    func windowDidBecomeKey(_ notification: Notification) { login.refresh() }
     func windowDidResignKey(_ notification: Notification) { shortcuts.cancel() }
 
     func windowWillClose(_ notification: Notification) {
@@ -372,6 +393,26 @@ final class BarController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         let live = Set(items.map(\.owner))
         iconCache = iconCache.filter { live.contains($0.key) }
         let edge = boundary()
+        if folded, let frame = toggle.button?.window?.frame, let screen = toggle.button?.window?.screen,
+           let primary = NSScreen.screens.first {
+            // A new app can start left of an already expanded spacer. Only
+            // classify unambiguous offscreen arrivals, never an existing slot
+            // whose coordinates are transiently missing while the tray is open.
+            let newcomers = items.filter { extra in
+                guard let center = extra.center, !layout.inRow(extra.id) else { return false }
+                return center.x < screen.frame.minX &&
+                    !NSScreen.screens.contains { $0.frame.contains(CGPoint(x: center.x, y: primary.frame.maxY - center.y)) }
+            }
+            if !newcomers.isEmpty {
+                let anchor = Boundary(
+                    divider: CGPoint(x: screen.frame.minX, y: primary.frame.maxY - frame.midY),
+                    toggle: CGPoint(x: frame.midX, y: primary.frame.maxY - frame.midY),
+                    tolerance: NSStatusBar.system.thickness * 0.8
+                )
+                layout.measure(newcomers, at: anchor)
+                save()
+            }
+        }
         if !folded {
             let ready = edge?.safeToFold == true
             if correctlyPlaced != ready { correctlyPlaced = ready }
@@ -456,17 +497,6 @@ final class BarController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         }
     }
 
-    func setLogin(_ enabled: Bool) {
-        do {
-            if enabled { try SMAppService.mainApp.register() }
-            else { try SMAppService.mainApp.unregister() }
-            warning = nil
-        } catch {
-            warning = error.localizedDescription
-        }
-        login = SMAppService.mainApp.status
-        if login == .requiresApproval { SMAppService.openSystemSettingsLoginItems() }
-    }
 }
 
 private extension CGRect {
@@ -503,10 +533,14 @@ extension BarController: SPUStandardUserDriverDelegate {
         updater?.updater.automaticallyDownloadsUpdates = enabled
     }
 
-    var supportsGentleScheduledUpdateReminders: Bool { true }
-    func standardUserDriverWillHandleShowingUpdate(_ handleShowingUpdate: Bool, forUpdate update: SUAppcastItem,
-                                                   state: SPUUserUpdateState) { updates.isReady = true }
-    func standardUserDriverWillFinishUpdateSession() { updates.isReady = false }
+    nonisolated var supportsGentleScheduledUpdateReminders: Bool { true }
+    nonisolated func standardUserDriverWillHandleShowingUpdate(_ handleShowingUpdate: Bool, forUpdate update: SUAppcastItem,
+                                                               state: SPUUserUpdateState) {
+        Task { @MainActor in updates.isReady = true }
+    }
+    nonisolated func standardUserDriverWillFinishUpdateSession() {
+        Task { @MainActor in updates.isReady = false }
+    }
 }
 
 extension BarController {
