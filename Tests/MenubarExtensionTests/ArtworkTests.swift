@@ -30,11 +30,20 @@ final class ArtworkTests: XCTestCase {
                 return true
             }
             let blank = NSImage(size: size, flipped: false) { _ in true }
+            let flat = NSImage(size: size, flipped: false) { rect in
+                NSColor.gray.setFill()
+                rect.fill()
+                return true
+            }
             var cache = MenuBarArtwork()
             XCTAssertTrue(cache.store(glyph, for: wifi))
             XCTAssertTrue(glyph.isTemplate)
             XCTAssertNil(cache.image(for: battery))
             XCTAssertFalse(cache.store(blank, for: wifi))
+            XCTAssertFalse(cache.store(flat, for: wifi))
+            var unavailable = wifi
+            unavailable.available = false
+            cache.retain([unavailable, battery])
             XCTAssertTrue(cache.image(for: wifi) === glyph)
             var restarted = wifi
             restarted.owner = Owner(key: "system", pid: 2, name: "System")
@@ -43,6 +52,23 @@ final class ArtworkTests: XCTestCase {
             XCTAssertNil(cache.image(for: wifi))
         }
     }
+
+    #if DEBUG
+    func testUnknownSystemItemUsesItsAppArtwork() async {
+        await MainActor.run {
+            let owner = Owner(key: "system", pid: 2_000_000, name: "System")
+            var item = Extra(id: "extra", owner: owner, title: "New Extra")
+            item.statusIdentifier = "com.apple.menuextra.unknown"
+            let image = NSImage(size: NSSize(width: 24, height: 24), flipped: false) { rect in
+                NSColor.purple.setFill()
+                rect.fill()
+                return true
+            }
+            let bar = BarController.preview(items: [item], layout: .init(), icons: [owner: image])
+            XCTAssertTrue(bar.image(for: item) === image)
+        }
+    }
+    #endif
 
     func testTransparentArtworkUsesFallbackAndVisibleArtworkDoesNot() async {
         await MainActor.run {

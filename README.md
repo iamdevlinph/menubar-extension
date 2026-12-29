@@ -17,7 +17,7 @@ Open the `.dmg` from the release assets and drag **Menubar Extension** into Appl
 1. Quit other menu bar organizers before arranging icons. Open Menubar Extension from Applications and allow it under **System Settings → Privacy & Security → Accessibility**.
 2. Open **Menu Bar Layout**. The editor follows menu bar changes without revealing the hidden group. Drag an icon between **Visible** and **Hidden**. Drag left or right to reorder. Widen the window or scroll either row horizontally to see more items. Drop outside both rows to cancel.
 3. Hover to identify an item. Right-click an icon for move actions. When an icon has keyboard focus, Return switches rows and **Option + Left/Right** moves it one place.
-4. Click **Done** to hide the icons left of the chevron. Open the tray with the arrow or shortcut. Click or right-click an icon to send that click to the original. Hidden icons may briefly reappear during a move or while a menu is open. To edit again, choose **Menu Bar Layout** from the arrow’s right-click menu or reopen the app from Applications.
+4. Click **Done** to hide the icons left of the chevron. Open the tray with the arrow or shortcut. Click or right-click an icon to request its menu while the group stays hidden. Originals may briefly reappear during an editor move. To edit again, choose **Menu Bar Layout** from the arrow’s right-click menu or reopen the app from Applications.
 
 Select the **Settings** tab to change, clear or reset the shortcut and turn on **Start at login**. If macOS requests approval, follow **Allow in Login Items**. Login launch runs in the menu bar.
 
@@ -25,11 +25,13 @@ Moves are checked against the positions reported by macOS. If a move fails, the 
 
 ## Compatibility and recovery
 
-To show the actual menu bar artwork, enable **Use menu bar icons** in Menu Bar Layout and allow Screen Recording. When an icon cannot be captured, the app keeps its last good image for that running item or uses a system symbol, application artwork or an initial. A warning badge marks an item that temporarily stopped responding. Hover to see its name. Quit apps disappear until they launch again.
+Switching Spaces, waking the Mac or changing displays closes the old dropdown. Reopen it with the arrow or shortcut. The app remembers whether you chose to hide or reveal the originals while macOS repositions the controls. If a previous build already saved the group as visible, check the two rows and click **Done** once.
+
+To show the actual menu bar artwork, enable **Use menu bar icons** in Menu Bar Layout and allow Screen Recording. When a capture fails or returns a blank image, the app keeps its last good image for that running item or uses a system symbol, application artwork or an initial. A warning badge marks an item that temporarily stopped responding. Hover to see its name. Quit apps disappear until they launch again.
 
 macOS owns the original icons. Menubar Extension expands a spacer to push the group to its left out of view. A few system items are fixed. Some utilities do not expose accessible items or menu actions, and their menus may need the original icon to be visible. A notch, multiple displays and menu bar auto-hide can affect placement. The web demo simulates these moves with sample icons.
 
-- Right-click the arrow and choose **Reveal Originals** to see all items again. **Refresh Icons** rescans running apps.
+- If a utility needs its original icon on screen, right-click the arrow and choose **Reveal Originals**. Choose **Hide Left Side** when finished. **Refresh Icons** rescans running apps.
 - If the arrow is out of reach, reopen Menubar Extension from Applications to open **Menu Bar Layout**. Choose **More → Restore Controls** to move the chevron closer to the clock. Check the groups after restoring. You can also use **Show Tray** or open the tray directly with **Control + Option + M**.
 - Quitting removes the spacer. To uninstall, turn off **Start at login**, quit the app, move it to the Trash and remove its Accessibility permission. To also remove saved settings, run `defaults delete ph.devlin.MenubarExtension` after quitting.
 

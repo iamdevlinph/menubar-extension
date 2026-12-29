@@ -17,7 +17,7 @@ struct MenuBarArtwork {
     }
 
     mutating func store(_ image: NSImage, for item: Extra) -> Bool {
-        guard let mode = Artwork.rendering(for: image) else { return false }
+        guard let mode = Artwork.rendering(for: image, capture: true) else { return false }
         image.isTemplate = mode == .template
         icons[item.id] = (item.owner.pid, image)
         return true

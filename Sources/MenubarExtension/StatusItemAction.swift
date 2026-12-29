@@ -29,18 +29,4 @@ extension StatusWindow {
         up.postToPid(pid)
         return true
     }
-
-    /// Observe only window IDs, never menu contents. Some apps show a panel instead of a menu.
-    static func interfaces(for owner: Owner) -> Set<Int64> {
-        let hosts = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.controlcenter")
-        let pids = Set(hosts.map(\.processIdentifier) + [owner.pid])
-        let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements],
-                                                  kCGNullWindowID) as? [[String: Any]] ?? []
-        return Set(windows.compactMap { window in
-            guard let pid = window[kCGWindowOwnerPID as String] as? pid_t, pids.contains(pid),
-                  let layer = window[kCGWindowLayer as String] as? Int,
-                  layer != Int(CGWindowLevelForKey(.statusWindow)), layer > 0 else { return nil }
-            return window[kCGWindowNumber as String] as? Int64
-        })
-    }
 }

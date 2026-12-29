@@ -24,7 +24,7 @@ enum Artwork {
         rendering(for: image) != nil
     }
 
-    static func rendering(for image: NSImage) -> Image.TemplateRenderingMode? {
+    static func rendering(for image: NSImage, capture: Bool = false) -> Image.TemplateRenderingMode? {
         guard image.isValid, image.size.width > 0, image.size.height > 0,
               let source = image.cgImage(forProposedRect: nil, context: nil, hints: nil),
               let context = CGContext(
@@ -34,23 +34,18 @@ enum Artwork {
               ), let bytes = context.data?.assumingMemoryBound(to: UInt8.self) else { return nil }
         context.clear(CGRect(x: 0, y: 0, width: 16, height: 16))
         context.draw(source, in: CGRect(x: 0, y: 0, width: 16, height: 16))
-        var visible = false
-        var transparent = false
-        for i in stride(from: 0, to: 1024, by: 4) {
-            guard bytes[i + 3] > 24 else { transparent = true; continue }
-            visible = true
-            let (r, g, b) = (bytes[i], bytes[i + 1], bytes[i + 2])
-            if max(r, g, b) - min(r, g, b) > 12 { return .original }
+        switch IconPixels(UnsafeBufferPointer(start: bytes, count: 16 * 64), capture: capture) {
+        case .empty: return nil
+        case .template: return .template
+        case .original: return .original
         }
-        // White menu bar glyphs must remain visible against a light editor.
-        return visible ? (transparent ? .template : .original) : nil
     }
 }
 
 @MainActor
 struct Badge: View {
     let item: Extra
-    let bar: BarController
+    @ObservedObject var bar: BarController
     var side: CGFloat = 32
     var width: CGFloat?
 

@@ -39,7 +39,8 @@ final class BarController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
     @Published private(set) var useMenuBarIcons = UserDefaults.standard.bool(forKey: "useMenuBarIcons")
     @Published private(set) var needsRecordingAccess = false
     private var acting = false
-    private var rehide: Task<Void, Never>?
+    private var spacerCheck: Task<Void, Never>?
+    private var transition: Task<Void, Never>?
     private var updater: SPUStandardUpdaterController?
     lazy var updates = UpdateAction(
         isConfigured: Bundle.main.object(forInfoDictionaryKey: "SUPublicEDKey") != nil
@@ -60,7 +61,7 @@ final class BarController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
     @Published private(set) var pane: Pane = .layout
 
     var row: [Extra] {
-        folded ? layout.row(from: items) : items.filter { layout.inRow($0.id) }
+        layout.folded ? layout.row(from: items) : items.filter { layout.inRow($0.id) }
     }
     var otherItems: [Extra] { items.filter { !layout.inRow($0.id) } }
 
@@ -116,6 +117,9 @@ final class BarController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
 
     func applicationWillTerminate(_ notification: Notification) {
         deferred?.cancel()
+        transition?.cancel()
+        spacerCheck?.cancel()
+        captureTask?.cancel()
         shortcuts.stop()
         spacer?.length = 1
         NSWorkspace.shared.notificationCenter.removeObserver(self)
@@ -138,6 +142,7 @@ final class BarController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
         // Create together. Inserting a spacer later can split the pair on a busy bar.
         let blank = NSStatusBar.system.statusItem(withLength: 1)
         blank.autosaveName = MenuBarControls.spacer
+        blank.isVisible = true
         blank.button?.isEnabled = false
         blank.button?.setAccessibilityElement(false)
         spacer = blank
@@ -170,7 +175,9 @@ final class BarController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
     }
 
     private func showOriginals() {
-        rehide?.cancel()
+        spacerCheck?.cancel()
+        spacerCheck = nil
+        captureTask?.cancel()
         generation += 1
         folding = false
         spacer?.length = 1
@@ -184,23 +191,12 @@ final class BarController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
         return MenuBarRegion.boundary(chevron: frame, top: primary.frame.maxY)
     }
 
-    private func finishFolding(at edge: Boundary?) {
-        folding = false
-        guard trusted, edge?.safeToFold == true, aligned else {
-            layout.folded = false
-            save()
-            arrange()
-            warning = "The menu bar controls are out of reach. Choose Restore Controls or Show Tray here."
-            return
-        }
-        generation += 1
-        folded = true
-        restoreSpacer()
-    }
-
     @objc func hideLeftSide() {
         guard !folded, trusted, !folding, !moving else { return }
         warning = nil
+        // This is a user preference. WindowServer observations are temporary.
+        layout.folded = true
+        save()
         folding = true
         refresh()
     }
@@ -248,7 +244,7 @@ final class BarController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
     }
 
     func showTray(keyboard: Bool = false) {
-        guard !moving, !acting, !folding, trayPanel == nil else { return }
+        guard !moving, !acting, trayPanel == nil else { return }
         guard Access.granted else {
             refresh()
             arrange()
@@ -271,7 +267,7 @@ final class BarController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
         }
         add("Show Extension", #selector(toggleTray))
         add("Menu Bar Layout…", #selector(arrange))
-        if folded { add("Reveal Originals", #selector(keepVisible)) }
+        if layout.folded { add("Reveal Originals", #selector(keepVisible)) }
         else if trusted { add("Hide Left Side", #selector(hideLeftSide)) }
         add("Refresh Icons", #selector(manualRefresh))
         menu.addItem(.separator())
@@ -349,9 +345,9 @@ final class BarController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
             self, selector: #selector(displayChanged),
             name: NSApplication.didChangeScreenParametersNotification, object: nil
         )
-        NotificationCenter.default.addObserver(
-            self, selector: #selector(controlMoved), name: NSWindow.didMoveNotification, object: nil
-        )
+        for name in [NSWindow.didMoveNotification, NSWindow.didResizeNotification] {
+            NotificationCenter.default.addObserver(self, selector: #selector(controlMoved), name: name, object: nil)
+        }
         NotificationCenter.default.addObserver(
             self, selector: #selector(becameActive), name: NSApplication.didBecomeActiveNotification, object: nil
         )
@@ -364,22 +360,43 @@ final class BarController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
     @objc private func controlMoved(_ notification: Notification) {
         guard let window = notification.object as? NSWindow,
               window === toggle.button?.window || window === spacer?.button?.window else { return }
-        guard !moving && !folding else { return }
+        guard !moving, !folding, transition == nil else { return }
         rescanSoon()
     }
 
     @objc private func systemChanged(_ notification: Notification) {
-        if notification.name == NSWorkspace.didWakeNotification { shortcuts.activate() }
-        rescanSoon(delay: 1.1)
+        switch notification.name {
+        case NSWorkspace.didWakeNotification:
+            shortcuts.activate()
+            screenChanged()
+        case NSWorkspace.activeSpaceDidChangeNotification:
+            screenChanged()
+        default:
+            rescanSoon(delay: 1.1)
+        }
     }
 
     @objc private func displayChanged(_ notification: Notification) {
+        screenChanged()
+    }
+
+    // A Space transition invalidates both the panel anchor and any scan or
+    // screenshot still in flight. Leave the spacer and saved layout alone.
+    func screenChanged() {
         closeTray()
-        if folded {
-            showOriginals()
-            folding = true
+        deferred?.cancel()
+        captureTask?.cancel()
+        spacerCheck?.cancel()
+        spacerCheck = nil
+        generation += 1
+        transition?.cancel()
+        transition = Task { @MainActor [weak self] in
+            do { try await Task.sleep(for: .milliseconds(450)) } catch { return }
+            guard let self, !Task.isCancelled else { return }
+            transition = nil
+            if layout.folded && !moving { restoreSpacer() }
+            refresh()
         }
-        rescanSoon(delay: 0.7)
     }
 
     private func rescanSoon(delay: TimeInterval = 0.28) {
@@ -414,7 +431,12 @@ final class BarController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
 
     func refresh() {
         reconcileAccess(Access.granted)
-        guard trusted, !moving else { return }
+        guard trusted, !moving, transition == nil, spacerCheck == nil else { return }
+        if folded, case .expand = spacerPlacement {
+            // Repair a collapsed spacer before waiting on any remote app.
+            restoreSpacer()
+            return
+        }
         guard !scanning else {
             scanAgain = true
             return
@@ -432,23 +454,32 @@ final class BarController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
         scanning = false
         let repeatScan = scanAgain
         scanAgain = false
-        guard !moving else { return }
+        guard !moving, transition == nil, spacerCheck == nil else { return }
         guard Access.granted, generation == epoch else { refresh(); return }
         let running = owners()
         let updated = layout.reconcile(batch, previous: items, running: running)
         if updated != items { items = updated }
         let live = Set(items.map(\.owner))
         iconCache = iconCache.filter { live.contains($0.key) }
+        if folded {
+            // Keep artwork and availability current even when auto-hide or a Space
+            // transition makes the menu bar unsuitable for measuring positions.
+            guard spacerPlacement == .hidden else {
+                refreshArtwork()
+                restoreSpacer()
+                return
+            }
+            if !correctlyPlaced { correctlyPlaced = true }
+        }
         let edge = boundary()
-        if folded, !acting, let spacer, spacer.length > 1, let edge {
-            guard aligned else { failOpen(); return }
-            // Never classify a temporary reveal or a missing AX position as a move.
+        if folded, !acting, let edge {
+            // Only a confirmed visible window can remove an item from the hidden row.
             let windows = StatusWindow.visible()
             let measured = items.filter { item in
                 guard let center = item.center, let primary = NSScreen.screens.first else { return false }
                 let point = CGPoint(x: center.x, y: primary.frame.maxY - center.y)
                 return StatusWindow.match(item, in: windows) != nil ||
-                    !NSScreen.screens.contains { $0.frame.contains(point) }
+                    (edge.isLeft(center) == true && !NSScreen.screens.contains { $0.frame.contains(point) })
             }
             var candidate = layout
             candidate.measure(measured, at: edge)
@@ -478,16 +509,10 @@ final class BarController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
                 }
             }
         }
+        // Optional artwork must never delay hiding or leave the group exposed.
+        if folding { restoreSpacer() }
         if repeatScan { refresh(); return }
         refreshArtwork()
-        if folding {
-            let pending = captureTask
-            Task { @MainActor in
-                await pending?.value
-                guard folding, epoch == generation, !scanning, pending == captureTask else { return }
-                finishFolding(at: boundary())
-            }
-        }
     }
 
     private func save() {
@@ -524,6 +549,7 @@ final class BarController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
             artwork = MenuBarArtwork()
             return
         }
+        guard transition == nil else { return }
         artwork.retain(items)
         let arranging = pane == .layout && editor?.isVisible == true
         guard folding || arranging || trayPanel?.isVisible == true else { return }
@@ -538,8 +564,8 @@ final class BarController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
 
     func image(for item: Extra) -> NSImage? {
         if let image = artwork.image(for: item) { return image }
-        if let identifier = item.statusIdentifier, identifier.hasPrefix("com.apple.menuextra.") {
-            return Artwork.systemFallback(identifier)
+        if let identifier = item.statusIdentifier, let symbol = Artwork.systemFallback(identifier) {
+            return symbol
         }
         let owner = item.owner
         if let image = iconCache[owner] { return image }
@@ -559,7 +585,7 @@ final class BarController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
     }
 
     func open(_ item: Extra, contextMenu: Bool = false) {
-        guard !acting, !moving else { return }
+        guard !acting, !moving, transition == nil else { return }
         closeTray()
         guard Access.granted, layout.inRow(item.id), owners().contains(item.owner) else {
             arrange()
@@ -569,39 +595,19 @@ final class BarController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
         acting = true
         warning = nil
         let epoch = generation
-        let wasFolded = folded
-        // Retract the spacer for the click instead of moving the user's originals twice.
-        if wasFolded {
-            rehide?.cancel()
-            spacer?.length = 1
-        }
+        // The dropdown is independent of the spacer. Address just this extra,
+        // even when the owner keeps a menu or unrelated panel open.
         Task { @MainActor in
-            if wasFolded { try? await Task.sleep(for: .milliseconds(200)) }
             guard epoch == generation, Access.granted, owners().contains(item.owner) else {
                 acting = false
-                if wasFolded && epoch == generation { restoreSpacer() }
                 refresh()
                 return
             }
-            let before = StatusWindow.interfaces(for: item.owner)
             let result = await Task.detached {
                 ExtrasScanner.open(item, contextMenu: contextMenu)
             }.value
             acting = false
             guard epoch == generation else { return }
-            if wasFolded {
-                rehide = Task { @MainActor in
-                    // Let the menu appear and keep its anchor in place while the user interacts.
-                    let deadline = ContinuousClock.now + .seconds(60)
-                    repeat {
-                        try? await Task.sleep(for: .milliseconds(450))
-                        guard !Task.isCancelled, generation == epoch, folded else { return }
-                    } while (ContinuousClock.now < deadline && !StatusWindow.interfaces(for: item.owner).isSubset(of: before))
-                        || CGEventSource.buttonState(.combinedSessionState, button: .left)
-                        || CGEventSource.buttonState(.combinedSessionState, button: .right)
-                    restoreSpacer()
-                }
-            }
             complete(result, for: item)
         }
     }
@@ -611,30 +617,43 @@ final class BarController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
         return MenuBarRegion.adjacent(spacer: blank.frame, chevron: arrow.frame)
     }
 
-    private func failOpen() {
-        showOriginals()
-        layout.folded = false
-        save()
-        warning = "The chevron moved out of position. Choose Restore Controls."
-        rescanSoon()
+    private var spacerPlacement: SpacerPlacement {
+        SpacerPlacement(ready: boundary()?.safeToFold == true && aligned,
+                        length: spacer?.length ?? 0,
+                        actualWidth: spacer?.button?.window?.frame.width ?? 0,
+                        displayWidth: NSScreen.screens.map { $0.frame.width }.max() ?? 0)
     }
 
     private func restoreSpacer() {
-        guard folded, Access.granted, aligned, boundary() != nil, let spacer else { failOpen(); return }
-        let largestWidth = NSScreen.screens.map { $0.frame.width }.max() ?? 0
-        spacer.length = max(10_000, largestWidth + 1_000)
-        let epoch = generation
-        Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(250))
-            guard epoch == generation, folded, spacer.length > 1 else { return }
-            guard Access.granted, aligned, boundary() != nil,
-                  let frame = spacer.button?.window?.frame, frame.width >= largestWidth else {
-                failOpen()
+        guard layout.folded, trusted, !moving, transition == nil, spacerCheck == nil else { return }
+        if spacerPlacement == .hidden {
+            folding = false
+            folded = true
+            correctlyPlaced = true
+            return
+        }
+        folding = true
+        spacerCheck = Task { @MainActor [weak self] in
+            guard let self else { return }
+            let confirmed = try? await SpacerPlacement.restore {
+                Access.granted ? self.spacerPlacement : .unsettled
+            } expand: { width in
+                self.spacer?.length = width
+                self.folded = true
+            }
+            guard !Task.isCancelled else { return }
+            spacerCheck = nil
+            folding = false
+            guard Access.granted else { reconcileAccess(false); return }
+            correctlyPlaced = confirmed == true
+            guard confirmed == true else {
+                moveLog.notice("Waiting for stable menu bar controls")
                 return
             }
+            folded = true
+            generation += 1
             moveLog.notice("Hidden group confirmed")
-            layout.folded = true
-            save()
+            refresh()
         }
     }
 
@@ -657,10 +676,13 @@ final class BarController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
         switch result {
         case .opened: break
         case .uncertain:
-            warning = "No confirmation from \(item.owner.name). Right-click the arrow to reveal originals."
+            warning = "No confirmation from \(item.owner.name)."
         case .unsupported, .missing:
             arrange()
-            warning = "\(item.owner.name) didn’t respond. Try the original icon in the menu bar."
+            let recovery = layout.folded
+                ? "Right-click the arrow and choose Reveal Originals."
+                : "Try the original icon in the menu bar."
+            warning = "\(item.owner.name) didn’t respond. \(recovery)"
         }
     }
 
@@ -710,7 +732,7 @@ extension BarController {
     /// Resolve both rows against the real menu bar before committing a drop.
     func transfer(_ item: Extra, hidden: Bool, index: Int? = nil) {
         guard pane == .layout, editor?.isVisible == true, !moving else { return }
-        guard !folding, !acting, trusted else {
+        guard !folding, !acting, transition == nil, trusted else {
             warning = trusted ? "Wait for the menu bar to settle, then try again." : "Check Accessibility access."
             return
         }
@@ -736,6 +758,7 @@ extension BarController {
         let refold = folded
         if refold { showOriginals() }
         generation += 1
+        let epoch = generation
         moving = true
         Task { @MainActor in
             defer {
@@ -751,7 +774,7 @@ extension BarController {
                 for _ in 0..<10 where !ExtrasScanner.inputSettled {
                     try? await Task.sleep(for: .milliseconds(40))
                 }
-                guard pane == .layout, editor?.isKeyWindow == true, ExtrasScanner.inputSettled else {
+                guard epoch == generation, pane == .layout, editor?.isKeyWindow == true, ExtrasScanner.inputSettled else {
                     moveLog.error("Editor lost focus or input still active")
                     warning = MoveResult.busy.message
                     return
@@ -788,6 +811,7 @@ extension BarController {
                 for poll in 0..<(result == .sent ? 3 : 1) {
                     try? await Task.sleep(for: .milliseconds(poll == 0 ? 200 : 150))
                     let observed = await Task.detached { ExtrasScanner.scan(affectedOwners) }.value
+                    guard epoch == generation else { return }
                     guard let current = observed.first(where: { $0.id == live.id && $0.owner == live.owner }),
                           let edge = boundary(), edge.safeToFold, Access.granted else {
                         result = .missing

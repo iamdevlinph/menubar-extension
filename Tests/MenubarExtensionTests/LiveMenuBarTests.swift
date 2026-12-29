@@ -160,7 +160,47 @@ final class LiveMenuBarTests: XCTestCase {
         XCTAssertEqual(controller.layout.inRow(item.id), hide, controller.warning ?? "No move received")
         XCTAssertNil(controller.warning)
         XCTAssertTrue(clicks.isEmpty, "A drag must not invoke a menu")
-        if hide && controller.layout.inRow(item.id) { try await checkClicks(controller, top: top) }
+        if hide && controller.layout.inRow(item.id) {
+            try await checkClicks(controller, top: top)
+            try await checkHiddenGroup(controller, item: item, spacer: spacer)
+        }
+    }
+
+    @MainActor
+    private func checkHiddenGroup(_ controller: BarController, item: Extra, spacer: NSStatusItem) async throws {
+        let originalLength = spacer.length
+        defer {
+            controller.keepVisible()
+            spacer.length = originalLength
+        }
+        controller.hideLeftSide()
+        for _ in 0..<40 where controller.folding || controller.scanning {
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        let width = try XCTUnwrap(NSScreen.screens.map { $0.frame.width }.max())
+        XCTAssertTrue(controller.folded && controller.correctlyPlaced)
+        XCTAssertGreaterThanOrEqual(spacer.length, width)
+        controller.toggleTray()
+        let panel = try XCTUnwrap(NSApp.windows.compactMap { $0 as? TrayPanel }.first { $0.isVisible })
+        controller.screenChanged()
+        controller.screenChanged()
+        XCTAssertFalse(panel.isVisible)
+        XCTAssertGreaterThanOrEqual(spacer.length, width)
+        try await Task.sleep(for: .milliseconds(800))
+        XCTAssertFalse(panel.isVisible)
+        XCTAssertTrue(controller.layout.folded)
+        let current = try XCTUnwrap(controller.row.first { $0.id == item.id && $0.owner.pid == getpid() })
+        controller.open(current)
+        XCTAssertGreaterThanOrEqual(spacer.length, width, "A tray click must not reveal the entire group")
+        try await Task.sleep(for: .milliseconds(350))
+        XCTAssertGreaterThanOrEqual(spacer.length, width)
+        // Simulate WindowServer losing the expanded width after another change.
+        spacer.length = 1
+        controller.screenChanged()
+        try await Task.sleep(for: .seconds(3))
+        XCTAssertTrue(controller.folded && controller.correctlyPlaced)
+        XCTAssertGreaterThanOrEqual(try XCTUnwrap(spacer.button?.window?.frame.width), width)
+        XCTAssertTrue(controller.layout.inRow(item.id))
     }
 }
 #endif
