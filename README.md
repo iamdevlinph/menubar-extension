@@ -6,6 +6,9 @@ Menubar Extension keeps extra Mac menu bar icons in a compact horizontal dropdow
 Click the arrow or press **Control + Option + M** to open or close it.
 Open **Menu Bar Layout** to arrange icons in two horizontal rows.
 
+> [!NOTE]
+> Looking for an alternative to [Ice](https://github.com/jordanbaird/Ice)? [Icey](https://github.com/leonardovida/icey) is a maintained fork that can show hidden icons in a row below the menu bar.
+
 **macOS 14 or later** · Apple silicon and Intel · Signed and notarized
 
 [Get the latest release](https://github.com/iamdevlinph/menubar-extension/releases/latest) · [Try the interactive preview](https://projects.devlin.ph/apps/menubar-extension)
